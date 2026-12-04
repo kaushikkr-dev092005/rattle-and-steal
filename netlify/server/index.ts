@@ -28,6 +28,7 @@ export default async function handler(request: Request, context: Context) {
     const hold = Math.min(15_000, Math.max(0, Number(url.searchParams.get('hold')) || 0))
     return Response.json({ restarted: true, ...await workshop.gracefulRestart(hold) }, { headers: noStore })
   }
+  if (request.method === 'GET' && url.pathname === '/api/tables') return Response.json({ tables: workshop.publicTables(context.ip) }, { headers: noStore })
   const replay = /^\/api\/replay\/([A-Za-z0-9_-]{1,64})$/.exec(url.pathname)
   if (replay && request.method === 'GET') {
     const record = await workshop.replay(replay[1], context.ip)

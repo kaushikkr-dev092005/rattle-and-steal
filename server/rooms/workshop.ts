@@ -7,6 +7,7 @@ import { applyMove, advance, createMatch, nextWake, publicPlayers, shiftMatch, s
 import { AiService, BANTER_VARIANTS } from '../ai/service.ts'
 import { cleanTheme } from '../ai/sanitize.ts'
 import { derivedStream } from '../game/catalog.ts'
+import { EMOTE_GAP_MS, FLUSH_MS, PREDICTION_POINTS, SPECTATOR_CAP, type CrowdCounts, type Emote, type Side } from '../../shared/crowd.ts'
 import { GlobeFeed, placeFor, type Viewer } from '../globe/feed.ts'
 import { FICTIONAL_CITIES, GLOBE_PATH, type Place } from '../../shared/globe.ts'
 import { isReplayRecord, REPLAY_ID, type ReplayRecord } from '../../shared/replay.ts'
@@ -26,11 +27,13 @@ const destinations = ['Frostpine', 'Candlewick', 'Mistletoe Hollow', 'Snowberry 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 
 type Seat = Checkpoint['seats'][string]
-type Room = { match: Match; seats: Checkpoint['seats']; links: Map<string, Link>; timer?: ReturnType<typeof setTimeout>; expires: number; dormant?: boolean; frozenAt?: number; packing?: Promise<void>; starting?: boolean; lastTheme?: number }
+type Fan = { id: string; name: string; points: number; lastEmote: number }
+type Crowd = { fans: Set<Link>; pending: CrowdCounts; energy: number; timer?: ReturnType<typeof setTimeout>; predictions: Map<string, { step: number; side: Side }> }
+type Room = { crowd?: Crowd; match: Match; seats: Checkpoint['seats']; links: Map<string, Link>; timer?: ReturnType<typeof setTimeout>; expires: number; dormant?: boolean; frozenAt?: number; packing?: Promise<void>; starting?: boolean; lastTheme?: number }
 export interface Transport { send(data: string): void; close(code: number, reason: string): void; readonly bufferedAmount?: number }
 type Link = {
   socket: Transport; address: string; locality: string; seq: number; last: number; count: number; lastShake: number;
-  rtt: number; challenge?: { nonce: string; at: number }; room?: Room; seat?: Seat; geo?: { country?: string; countryName?: string };
+  rtt: number; challenge?: { nonce: string; at: number }; room?: Room; seat?: Seat; fan?: Fan; watching?: Room; geo?: { country?: string; countryName?: string };
 }
 export class Workshop {
   private rooms = new Map<string, Room>()
@@ -52,6 +55,7 @@ export class Workshop {
   readonly tug: FairConfig
   readonly globe = new GlobeFeed()
   private globeLimit = new Limit(30, 60_000)
+  private listings = new Limit(60, 60_000)
   private replays = new Limit(90, 60_000)
   private globeSaved = 0
   constructor(checkpoints = new Checkpoints(), capacity = ROOM_CAPACITY, features: Features = readFeatures(process.env), ai: AiService = new AiService({ env: process.env })) {
@@ -184,6 +188,14 @@ export class Workshop {
       }
       return
     }
+    if (message.type === 'WATCH_ROOM') {
+      if (link.room || link.fan) return
+      if (!this.admission.allow(link.address, now)) { this.error(link, 'Workshop traffic is heavy. Try again shortly.'); return }
+      void this.watch(link, message.code)
+      return
+    }
+    if (link.fan) { this.fanMessage(link, message, now); return }
+    if (message.type === 'EMOTE' || message.type === 'PREDICT') return // only spectators use these
     if (message.type === 'JOIN_ROOM' || message.type === 'RECONNECT') {
       if (link.room) return
       if (!this.admission.allow(link.address, now)) { this.error(link, 'Workshop traffic is heavy. Try again shortly.'); return }
@@ -256,6 +268,82 @@ export class Workshop {
       if (match.theme?.text === text) { match.theme = { text, status: 'fallback' }; this.commit(room) }
     }).finally(() => { if (room.packing === job) room.packing = undefined })
     room.packing = job
+  }
+  // ---- Crowd mode. Spectators are links in room.crowd, never in room.links, and nothing they send reaches the match engine. ----
+  get spectatorCap() { return Math.max(1, Math.min(500, Number(process.env.SPECTATOR_CAP) || SPECTATOR_CAP)) }
+  private async watch(link: Link, code: string) {
+    const room = await this.lookup(code)
+    if (!this.links.has(link) || !this.ready || link.room || link.fan) return
+    if (!this.features.crowd || !room || !['public', 'private'].includes(room.match.mode)) { this.error(link, 'This table cannot be watched.'); return }
+    const crowd = room.crowd ??= { fans: new Set(), pending: {}, energy: 0, predictions: new Map() }
+    if (crowd.fans.size >= this.spectatorCap) { this.error(link, 'This table is full of fans. Try again in a moment.'); return }
+    const fan: Fan = { id: randomBytes(6).toString('base64url'), name: 'Fan ' + randomInt(100, 1000), points: 0, lastEmote: 0 }
+    link.fan = fan
+    link.watching = room
+    crowd.fans.add(link)
+    this.send(link, { type: 'WATCHING', code: room.match.code, id: fan.id, name: fan.name, fans: crowd.fans.size })
+    this.send(link, { type: 'ROOM_STATE', room: snapshot(room.match, '', Date.now()) }) // the public view: nothing private
+    this.send(link, { type: 'CROWD_BOARD', board: this.board(room), points: 0 })
+  }
+  private board(room: Room) {
+    return [...(room.crowd?.fans ?? [])].map(link => link.fan!).filter(fan => fan.points > 0).sort((a, b) => b.points - a.points).slice(0, 5).map(({ name, points }) => ({ name, points }))
+  }
+  private fanMessage(link: Link, message: ClientMessage, now: number) {
+    const room = link.watching!
+    const fan = link.fan!
+    if (message.type === 'LEAVE_ROOM') { link.socket.close(1000, 'Left the table'); this.detach(link); return }
+    if (message.type === 'EMOTE') {
+      if (now - fan.lastEmote < EMOTE_GAP_MS) return // dropped, never queued
+      fan.lastEmote = now
+      const crowd = room.crowd!
+      crowd.pending[message.emote] = (crowd.pending[message.emote] ?? 0) + 1
+      crowd.timer ??= setTimeout(() => this.flushCrowd(room), FLUSH_MS)
+      return
+    }
+    if (message.type === 'PREDICT') {
+      const { match } = room
+      const battle = match.battle
+      if (match.phase !== 'battle' || !battle || message.step !== match.step || now > battle.start + 750) { this.error(link, 'Predictions for this tug are closed.'); return }
+      room.crowd!.predictions.set(fan.id, { step: match.step, side: message.side })
+    }
+  }
+  // One broadcast per table per flush, however many emotes arrived. A socket that is behind simply misses it.
+  private flushCrowd(room: Room) {
+    const crowd = room.crowd
+    if (!crowd) return
+    crowd.timer = undefined
+    const counts = crowd.pending
+    crowd.pending = {}
+    const total = Object.values(counts).reduce((sum, n) => sum + (n ?? 0), 0)
+    if (!total) return
+    crowd.energy = Math.min(1, crowd.energy * .6 + total * .06)
+    const text = JSON.stringify({ type: 'CROWD', counts, energy: Math.round(crowd.energy * 100) / 100, fans: crowd.fans.size, v: VERSION, seq: 0, now: Date.now() })
+    for (const link of [...room.links.values(), ...crowd.fans]) {
+      if ((link.socket.bufferedAmount ?? 0) > 16_000) continue
+      try { link.socket.send(text.replace('"seq":0', '"seq":' + ++link.seq)) } catch { this.detach(link) }
+    }
+  }
+  private resolvePredictions(room: Room, step: number) {
+    const crowd = room.crowd
+    if (!crowd?.predictions.size) return
+    const last = room.match.timeline?.at(-1)
+    const winner: Side | undefined = last?.t === 'battle' ? (last.winner === last.attacker ? 'attacker' : 'defender') : undefined
+    for (const link of crowd.fans) {
+      const guess = crowd.predictions.get(link.fan!.id)
+      if (!guess || guess.step !== step || !winner) continue
+      const correct = guess.side === winner
+      if (correct) link.fan!.points += PREDICTION_POINTS
+      this.send(link, { type: 'PREDICT_RESULT', step, side: guess.side, correct, gained: correct ? PREDICTION_POINTS : 0, points: link.fan!.points })
+    }
+    crowd.predictions.clear()
+    const board = this.board(room)
+    for (const link of crowd.fans) this.send(link, { type: 'CROWD_BOARD', board, points: link.fan!.points })
+  }
+  // Public tables that can be watched: codes and counts only. No names, no gifts.
+  publicTables(address: string) {
+    if (!this.features.crowd || !this.listings.allow(address, Date.now())) return []
+    return [...this.rooms.values()].filter(room => room.match.mode === 'public' && !room.dormant).slice(0, 20)
+      .map(room => ({ code: room.match.code, phase: room.match.phase, round: room.match.round, players: room.links.size, fans: room.crowd?.fans.size ?? 0 }))
   }
   private makeRoom(mode: Mode) {
     let code: string
@@ -352,6 +440,7 @@ export class Workshop {
   }
   private detach(link: Link) {
     if (!this.links.delete(link)) return
+    if (link.fan && link.watching?.crowd) { link.watching.crowd.fans.delete(link); link.watching.crowd.predictions.delete(link.fan.id); return }
     const { room, seat } = link
     if (!room || !seat || room.links.get(seat.player) !== link) return
     room.links.delete(seat.player)
@@ -366,6 +455,10 @@ export class Workshop {
   private broadcast(room: Room) {
     const now = Date.now()
     for (const [player, link] of room.links) this.send(link, { type: 'ROOM_STATE', room: snapshot(room.match, player, now) })
+    if (room.crowd?.fans.size) {
+      const view = snapshot(room.match, '', now) // spectators get the public view only
+      for (const fan of room.crowd.fans) this.send(fan, { type: 'ROOM_STATE', room: view })
+    }
   }
   private row(room: Room): Checkpoint { return { schema: 1, match: room.match, seats: room.seats, expires: room.expires, ...(room.frozenAt && { frozenAt: room.frozenAt }) } }
   private commit(room: Room) {
@@ -394,6 +487,7 @@ export class Workshop {
       this.tickSamples.push(now)
       if (this.tickSamples.length > 2048) this.tickSamples.shift()
     }
+    if (phase === 'battle' && match.phase !== 'battle') this.resolvePredictions(room, step)
     if (step !== match.step) {
       if (match.phase === 'results') {
         const players = publicPlayers(match)
@@ -407,7 +501,7 @@ export class Workshop {
       return
     }
     if (match.battle) {
-      for (const link of room.links.values()) this.send(link, { type: 'BATTLE_STATE', step, tension: match.battle.tension })
+      for (const link of [...room.links.values(), ...(room.crowd?.fans ?? [])]) this.send(link, { type: 'BATTLE_STATE', step, tension: match.battle.tension })
     } else if (phase !== 'lobby') {
       this.checkpoints.save(this.row(room))
       this.broadcast(room)
@@ -423,9 +517,10 @@ export class Workshop {
     for (const [code, room] of this.rooms) {
       if (room.expires > now) continue
       clearTimeout(room.timer)
+      clearTimeout(room.crowd?.timer)
       this.rooms.delete(code)
       this.checkpoints.remove(code)
-      for (const link of room.links.values()) { link.socket.close(1001, 'Table expired'); this.detach(link) }
+      for (const link of [...room.links.values(), ...(room.crowd?.fans ?? [])]) { link.socket.close(1001, 'Table expired'); this.detach(link) }
     }
   }
   metrics(): Metrics {
@@ -457,6 +552,8 @@ export class Workshop {
     for (const link of [...this.links]) this.links.delete(link)
     for (const room of this.rooms.values()) {
       room.links.clear()
+      clearTimeout(room.crowd?.timer)
+      room.crowd = undefined // spectators are ephemeral: they reconnect and watch again
       room.dormant = true
       for (const player of room.match.players) if (!player.personality) player.connected = false
     }
@@ -476,6 +573,7 @@ export class Workshop {
     if (this.globe.dirty) this.saveGlobe(frozenAt)
     for (const room of this.rooms.values()) {
       clearTimeout(room.timer)
+      clearTimeout(room.crowd?.timer)
       if (!room.dormant) {
         if (this.features.resilience) room.frozenAt = frozenAt
         this.checkpoints.save(this.row(room))

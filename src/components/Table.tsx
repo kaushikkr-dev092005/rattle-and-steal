@@ -10,6 +10,7 @@ import { markerPos } from '../../shared/marker.ts'
 import { saveCard } from '../game/heistCard.ts'
 import { useWorkshop } from '../store/workshop.ts'
 import { Ornament } from './Overlays.tsx'
+import { CrowdMeter, CrowdPanel } from './Crowd.tsx'
 
 const Stage = lazy(() => import('../scenes/Stage.tsx'))
 const QrCode = lazy(() => import('./QrCode.tsx'))
@@ -150,7 +151,7 @@ function ThemeBox({ room, host }: { room: RoomView; host: boolean }) {
     {theme && <p className="theme-state" role="status">Theme: <strong>{theme.text}</strong> {theme.status === 'pending' ? 'The elves are wrapping the gifts…' : theme.status === 'ready' ? 'Ready.' : 'Using the classic gifts.'}</p>}
   </div>
 }
-function Lobby({ room, you, leave }: { room: RoomView; you: string; leave: () => void }) {
+function Lobby({ room, you, leave, spectator }: { room: RoomView; you: string; leave: () => void; spectator?: boolean }) {
   const [copied, setCopied] = useState(false)
   const privateRoom = room.mode === 'private'
   const host = you === room.host
@@ -169,6 +170,7 @@ function Lobby({ room, you, leave }: { room: RoomView; you: string; leave: () =>
       <p className="turn-kicker">{privateRoom ? 'Friends and invitations' : 'Public matchmaking'}</p>
       <h1>{privateRoom ? 'Private Table' : 'Finding your table'}</h1>
       <Ornament/>
+      {spectator && <p className="theme-state" role="status">You are watching this table. The crowd controls open when the game starts.</p>}
       <p>{privateRoom ? 'Share your invitation. Bots will take the empty seats when the host starts.' : 'The table opens when it fills. Bots will take any remaining seats when the clock runs down.'}</p>
       {privateRoom && <div className="invitation"><div className="room-code" aria-label="Room code">{room.code}</div><input className="invite-link" aria-label="Invitation link" value={invitation.href} readOnly onFocus={e => e.currentTarget.select()}/><button className="action secondary" onClick={() => void copy()}>{copied ? <><Check size={16}/> Copied</> : 'Copy invitation'}</button></div>}
       {!privateRoom && room.deadline > 0 && <Timer deadline={room.deadline}/>}
@@ -181,7 +183,7 @@ function Lobby({ room, you, leave }: { room: RoomView; you: string; leave: () =>
     </div>
   </section>
 }
-export function Table({ room, you, destination, leave, again, open }: { room: RoomView; you: string; destination: string; leave: () => void; again: () => void; open: (type: 'help' | 'inspector') => void }) {
+export function Table({ room, you, destination, leave, again, open, spectator }: { room: RoomView; you: string; destination: string; leave: () => void; again: () => void; open: (type: 'help' | 'inspector') => void; spectator?: boolean }) {
   const [selected, select] = useState('')
   const [confirmLeave, setConfirmLeave] = useState(false)
   const status = useWorkshop(s => s.status)
@@ -219,13 +221,15 @@ export function Table({ room, you, destination, leave, again, open }: { room: Ro
     return () => clearTimeout(timer)
   }, [error, status])
   const banter = room.events.findLast(event => event.kind === 'banter' && room.at - event.at < 7000)
-  if (room.phase === 'lobby') return <Lobby room={room} you={you} leave={leave}/>
+  if (room.phase === 'lobby') return <Lobby room={room} you={you} leave={leave} spectator={spectator}/>
   if (room.phase === 'results') return <Results room={room} you={you} again={again} leave={leave}/>
   return <main className="table-screen">
     <div className="table-top">
       <div className="round"><span>Round</span><strong>{room.round} <i>/</i> 2</strong></div>
       <div className="seats">{room.players.map(p => <PlayerSeat key={p.id} player={p} you={you === p.id} active={p.id === room.actor || p.id === room.battle?.defender}/>)}</div>
     </div>
+    {(spectator || features.crowd) && <CrowdMeter/>}
+    {spectator && <CrowdPanel room={room}/>}
     {banter && <div className="banter" role="status" key={banter.at}>{banter.text}</div>}
     <section className="table-stage" aria-label="3D tabletop" aria-busy={status !== 'online'}>
       <Suspense fallback={<div className="stage-loading"><Gift/> Setting the table…</div>}><Stage room={room} active={selected} canAct={canAct} reduced={settings.reduced} quality={settings.graphics} destination={destination} onGrip={start} onSelect={g => select(g.id)}/></Suspense>
@@ -248,7 +252,7 @@ export function Table({ room, you, destination, leave, again, open }: { room: Ro
         </div>}
         {!canAct && room.phase !== 'battle' && <div className="table-event" role="status">{room.events.at(-1)?.text}</div>}
       </div>
-      <aside className="inventory"><div><Tag size={15}/> Your haul <strong>{yourSeat?.score ?? 0} pts</strong></div>{yourSeat?.inventory.length ? yourSeat.inventory.map((g, i) => <span key={i}>{g.name}</span>) : <small>Destination · {destination}</small>}</aside>
+      <aside className="inventory" hidden={spectator}><div><Tag size={15}/> Your haul <strong>{yourSeat?.score ?? 0} pts</strong></div>{yourSeat?.inventory.length ? yourSeat.inventory.map((g, i) => <span key={i}>{g.name}</span>) : <small>Destination · {destination}</small>}</aside>
     </section>
     <footer className="table-footer">
       <button className="text-button" onClick={() => setConfirmLeave(!confirmLeave)}><ArrowLeft size={15}/> {confirmLeave ? 'Stay at table' : 'Workshop'}</button>

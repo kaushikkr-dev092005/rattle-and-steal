@@ -58,3 +58,6 @@ Your pull is timed by when you pressed, not when the server heard about it. The 
 ## The Heist Globe and replays
 
 Every steal draws an arc on the public Heist Globe at `/globe`. Places are invented towns unless a player chose to share their country, and then only the country appears. When a match ends you can save a card of the match's most dramatic tug and copy a link to a replay of its timeline.
+## Watching
+
+Anyone can watch a public or private table: pick **Watch a table** on the menu, or open a link ending in `?watch=CODE`. Fans send emotes, make a prediction before each tug and collect points for being right. Everyone at the table sees the crowd's energy, and the 3D table fills with floating emotes. Watching never changes the game.

@@ -265,6 +265,36 @@ test('/globe is a live wall that is never empty and an unknown replay is a frien
   await expect(page.getByRole('heading', { name: 'Game' }).or(page.getByRole('heading', { name: 'Rattle and Steal' }))).toBeVisible()
   expect(errors).toEqual([])
 })
+test('a spectator watches a public table by link, cheers, and the players see the crowd', async ({ browser, page }) => {
+  const host = gameplay(page)
+  const fanContext = await browser.newContext()
+  const fan = await fanContext.newPage()
+  const fanErrors: string[] = []
+  fan.on('pageerror', error => fanErrors.push(error.message))
+  try {
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Play Online' }).click()
+    await expect.poll(() => host.sessions, { timeout: 10_000 }).toBe(1)
+    const code = (await page.evaluate(() => JSON.parse(sessionStorage.getItem('rattle-seat-v1')!).code)) as string
+    // The watch menu lists live public tables by code and counts only.
+    await fan.goto('/')
+    await fan.getByRole('button', { name: 'Watch a table' }).click()
+    await expect(fan.locator('.watch-row').filter({ hasText: code })).toBeVisible()
+    await fan.keyboard.press('Escape')
+    await fan.goto('/?watch=' + code)
+    await expect(fan.getByText('You are watching this table')).toBeVisible({ timeout: 10_000 })
+    await expect(page.locator('.table-screen')).toBeVisible({ timeout: 30_000 }) // the table fills with bots after its countdown
+    await expect(fan.getByText('You are in the crowd')).toBeVisible({ timeout: 10_000 })
+    await expect(fan.getByRole('button', { name: 'Shake', exact: true })).toHaveCount(0)
+    await fan.getByRole('button', { name: 'Cheer' }).click()
+    await expect(page.locator('.crowd-meter')).toContainText('1 watching', { timeout: 5000 })
+    await expect(fan.locator('.crowd-meter')).toBeVisible()
+    await expect(fan.getByRole('button', { name: 'Cheer' })).toBeDisabled() // two a second at most
+    expect(await fan.evaluate(() => sessionStorage.getItem('rattle-seat-v1'))).toBeNull()
+    expect(fanErrors).toEqual([])
+    expect(host.errors).toEqual([])
+  } finally { await fanContext.close() }
+})
 test('a closed invitation produces a recoverable error', async ({ page }) => {
   await page.goto('/?table=00000')
   await page.getByRole('button', { name: 'Join table' }).click()

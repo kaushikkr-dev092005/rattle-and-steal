@@ -11,3 +11,15 @@
 | 7. Release | Local checks complete. Hosted deployment pending. | `README.md`, `docs/`, `package-lock.json`, `tooling/`. Local builds, browser tests and bounded load executed. The Netlify CLI has no authenticated session or linked site. |
 
 Browser and hosting coverage are listed in [Testing](testing.md). Architectural limits are listed in [Architecture](architecture.md).
+
+## Feature rollout
+
+| Phase | Feature | Status |
+| --- | --- | --- |
+| 0 | Deployment commands and local smoke test | Local verified. Hosted deploy pending login. |
+| 1 | Phone shake, procedural rattle audio, haptics | Verified in tests and an emulated phone. Needs a physical phone. |
+| 2 | AI table-mates and themed packs | Verified with a mocked model. Gateway unverified until deployed. |
+| 3 | Latency-fair tug-of-war | Verified in a 2,000-duel harness and on a local server. |
+| 4 | Restart banner, frozen timers, demo endpoint, QR | Verified locally including a mid-battle restart. |
+| 5 | Heist Globe, replays, Heist of the Match card | Verified locally. |
+| 6 | Crowd mode | Verified locally with two browsers and a flood test. |

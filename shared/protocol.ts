@@ -1,5 +1,6 @@
 import type { AcousticSignature } from './acoustics.ts'
 import type { Features } from './features.ts'
+import type { BoardRow, CrowdCounts, Side } from './crowd.ts'
 export type { ClientMessage, SendMessage } from './client-schema.ts'
 
 export const VERSION = 1
@@ -32,6 +33,10 @@ export type Payload =
   | { type: 'CLOCK'; nonce: string }
   | { type: 'READY'; features?: Features }
   | { type: 'SERVER_RESTARTING' }
+  | { type: 'WATCHING'; code: string; id: string; name: string; fans: number }
+  | { type: 'CROWD'; counts: CrowdCounts; energy: number; fans: number }
+  | { type: 'CROWD_BOARD'; board: BoardRow[]; points: number }
+  | { type: 'PREDICT_RESULT'; step: number; side: Side; correct: boolean; gained: number; points: number }
   | { type: 'ERROR'; message: string; expired?: boolean }
 export type ServerMessage = Payload & { v: 1; seq: number; now: number }
 

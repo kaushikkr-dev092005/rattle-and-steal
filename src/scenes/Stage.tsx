@@ -4,7 +4,9 @@ import { Environment, Lightformer, OrthographicCamera, RoundedBox } from '@react
 import { ACESFilmicToneMapping, BufferGeometry, CatmullRomCurve3, Color, DoubleSide, Float32BufferAttribute, Group, MathUtils, Mesh, Vector3, type CanvasTexture } from 'three'
 import type { GiftView, RoomView } from '../../shared/protocol.ts'
 import type { Graphics } from '../store/workshop.ts'
-import { live, serverNow } from '../network/connection.ts'
+import { InstancedMesh, Object3D } from 'three'
+import { crowdLive, live, serverNow } from '../network/connection.ts'
+import { EMOTE_COLOR, type Emote } from '../../shared/crowd.ts'
 import { motion } from '../game/interactions.ts'
 import { boardShadow, paperMaps, runner, shippingTag, wood, wrappings } from './materials.ts'
 import { TreasureModel } from './Treasures.tsx'
@@ -176,6 +178,42 @@ function Board({ reduced, quality }: { reduced: boolean; quality: Graphics }) {
     </group>
   </group>
 }
+// Emote particles from the crowd float up over the table. Capped by graphics quality and absent with reduced motion.
+function CrowdBurst({ quality, reduced }: { quality: Graphics; reduced: boolean }) {
+  const cap = reduced ? 0 : quality === 'Low' ? 24 : quality === 'High' ? 120 : 60
+  const mesh = useRef<InstancedMesh>(null)
+  const pool = useMemo(() => Array.from({ length: cap }, () => ({ born: -1, x: 0, z: 0, rise: 1, sway: 0, size: 1 })), [cap])
+  const dummy = useMemo(() => new Object3D(), [])
+  const color = useMemo(() => new Color(), [])
+  const next = useRef(0)
+  useFrame(() => {
+    const target = mesh.current
+    if (!target || !cap) return
+    const now = performance.now()
+    for (const burst of crowdLive.bursts.splice(0)) {
+      for (const [kind, count] of Object.entries(burst.counts) as Array<[Emote, number]>) {
+        for (let i = 0; i < Math.min(count, 6); i++) {
+          const slot = pool[next.current++ % cap]
+          Object.assign(slot, { born: now, x: (Math.random() - .5) * 6, z: -1.8 + Math.random() * 3.6, rise: 1.6 + Math.random() * .9, sway: Math.random() * 6.3, size: .7 + Math.random() * .7 })
+          target.setColorAt(pool.indexOf(slot), color.set(EMOTE_COLOR[kind] ?? '#ffffff'))
+        }
+      }
+      if (target.instanceColor) target.instanceColor.needsUpdate = true
+    }
+    pool.forEach((p, i) => {
+      const age = (now - p.born) / 2300
+      if (p.born < 0 || age >= 1) { dummy.scale.setScalar(0); dummy.position.set(0, -9, 0) }
+      else {
+        dummy.position.set(p.x + Math.sin(p.sway + age * 5) * .18, .35 + age * p.rise, p.z)
+        dummy.scale.setScalar(p.size * Math.sin(Math.min(1, age * 4)) * (1 - age * .55))
+      }
+      dummy.updateMatrix()
+      target.setMatrixAt(i, dummy.matrix)
+    })
+    target.instanceMatrix.needsUpdate = true
+  })
+  return cap ? <instancedMesh ref={mesh} args={[undefined, undefined, cap]} frustumCulled={false}><sphereGeometry args={[.06, 8, 8]}/><meshBasicMaterial toneMapped={false}/></instancedMesh> : null
+}
 function TensionRibbon() {
   const rope = useRef<Mesh>(null)
   useFrame(() => { if (rope.current) { rope.current.position.x = -live.tension * .43; rope.current.rotation.z = Math.PI / 2 + live.tension * .08 } })
@@ -236,6 +274,7 @@ export default function Stage(props: Props) {
     <directionalLight position={[3,4,-4]} intensity={1.05} color="#88a4d5"/>
     {quality === 'High' && <Environment resolution={64}><Lightformer intensity={1.8} scale={[8,3,1]} position={[0,5,0]} rotation={[Math.PI/2,0,0]} color="#ffe2b2"/><Lightformer intensity={.6} position={[2,2,3]} scale={3}/></Environment>}
     <Board quality={quality} reduced={reduced}/>
+<CrowdBurst quality={quality} reduced={reduced}/>
     {room.battle && <TensionRibbon/>}
     {room.gifts.map(gift => <Parcel key={gift.id} {...props} gift={gift} selected={gift.id === active} tag={tag}/>)}
   </Canvas></RenderingBoundary></div>

@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type PointerEvent } from 'react'
-import { ArrowRight, CircleHelp, Gift, Globe, LockKeyhole, Radio, Sparkles, Users } from 'lucide-react'
+import { ArrowRight, CircleHelp, Eye, Gift, Globe, LockKeyhole, Radio, Sparkles, Users } from 'lucide-react'
 import '@fontsource-variable/cinzel/wght.css'
 import '@fontsource-variable/cormorant-garamond/wght.css'
 import '@fontsource-variable/cormorant-garamond/wght-italic.css'
@@ -17,7 +17,7 @@ import { TitleScene } from './scenes/TitleScene.tsx'
 
 const GlobePage = lazy(() => import('./pages/GlobePage.tsx'))
 const ReplayPage = lazy(() => import('./pages/ReplayPage.tsx'))
-type Overlay = 'help' | 'settings' | 'inspector' | 'private'
+type Overlay = 'help' | 'settings' | 'inspector' | 'private' | 'watch'
 const motes = Array.from({ length: 23 }, (_, i) => ({
   x: 38 + ((i * 23) % 64), y: (i * 37) % 100, size: i % 6 === 0 ? 4 : i % 2 === 0 ? 3 : 2, duration: 7 + (i % 9), offset: -(i * 1.313),
 }))
@@ -52,6 +52,7 @@ function Menu({ enter, open }: { enter: (mode: Mode) => void; open: (overlay: Ov
         <button className="action menu-secondary" onClick={() => open('private')}><LockKeyhole size={19} strokeWidth={1.65}/><span>Create Private Table</span><ArrowRight className="menu-arrow" size={16}/></button>
       </div>
       <button className="text-button how" onClick={() => open('help')}><CircleHelp size={16}/> How to Play</button>
+      <button className="text-button how" onClick={() => open('watch')}><Eye size={16}/> Watch a table</button>
     </section>
     <footer className="menu-footer"><div><span><Users size={14}/> 1–4 Players</span><i/><span><Sparkles size={14}/> Holiday Party Game</span></div><span className="footer-links"><a className="text-button" href="/globe"><Globe size={15}/> Heist Globe</a><button className="text-button" onClick={() => open('inspector')}><Radio size={15}/> Behind the Workshop <ArrowRight size={13}/></button></span></footer>
   </main>
@@ -79,6 +80,25 @@ function DebugOverlay() {
     <span>samples {live.samples}</span>
   </aside>
 }
+type Listing = { code: string; phase: string; round: number; players: number; fans: number }
+function WatchMenu({ watch, close }: { watch: (code: string) => void; close: () => void }) {
+  const [tables, setTables] = useState<Listing[] | undefined>()
+  const [code, setCode] = useState('')
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch('/api/tables', { signal: controller.signal, cache: 'no-store' }).then(r => r.json()).then(body => setTables(Array.isArray(body.tables) ? body.tables : [])).catch(() => { if (!controller.signal.aborted) setTables([]) })
+    return () => controller.abort()
+  }, [])
+  return <Dialog title="Watch a table" subtitle="Join the crowd. You can cheer and predict tugs, but you cannot change the game." onClose={close} icon={<Eye/>}>
+    <div className="watch-list" aria-live="polite">
+      {tables === undefined && <p>Looking for live tables&hellip;</p>}
+      {tables?.length === 0 && <p>No public tables are live right now. Start one with Play Online, or enter a code below.</p>}
+      {tables?.map(table => <div key={table.code} className="watch-row"><span><strong>{table.code}</strong> &middot; {table.phase === 'lobby' ? 'gathering' : 'round ' + table.round} &middot; {table.players} playing &middot; {table.fans} watching</span><button className="action secondary" onClick={() => watch(table.code)}>Watch</button></div>)}
+    </div>
+    <form className="join-form" onSubmit={event => { event.preventDefault(); if (code.length === 5) watch(code) }}><label htmlFor="watch-code">Have a table code?</label><div><input id="watch-code" autoComplete="off" maxLength={5} placeholder="5 characters" value={code} onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}/><button className="action secondary" disabled={code.length !== 5}>Watch</button></div></form>
+  </Dialog>
+}
+const readSessionKey = () => { try { return sessionStorage.getItem('rattle-seat-v1') } catch { return null } }
 function App() {
   const invite = new URLSearchParams(location.search).get('table')?.toUpperCase() || ''
   const [overlay, setOverlay] = useState<Overlay | undefined>(/^[A-Z0-9]{5}$/.test(invite) ? 'private' : undefined)
@@ -88,7 +108,12 @@ function App() {
   const settings = useWorkshop(s => s.settings)
   const error = useWorkshop(s => s.error)
   const restarting = useWorkshop(s => s.restarting)
-  useEffect(() => { connection.restore() }, [])
+  const watching = useWorkshop(s => s.watching)
+  useEffect(() => {
+    connection.restore()
+    const code = new URLSearchParams(location.search).get('watch')?.toUpperCase()
+    if (code && /^[A-Z0-9]{5}$/.test(code) && !readSessionKey()) connection.watch(code)
+  }, [])
   useEffect(() => { document.documentElement.dataset.motion = settings.reduced ? 'reduced' : 'full' }, [settings.reduced])
   function open(type: Overlay) { audio.unlock(); audio.play('tap'); setOverlay(type) }
   function enter(mode: Mode, code?: string) {
@@ -109,13 +134,14 @@ function App() {
     {restarting && status !== 'online' && <div className="restart-banner" role="status"><Gift size={16}/> Santa's elves are swapping the server&hellip; your table is saved.</div>}
     {room && <div className="table-backdrop"/>}
     <Toolbar onOpen={open}/>
-    {room && session ? <Table room={room} you={session.player} destination={session.destination} leave={leave} again={() => enter(room.mode)} open={open}/> : <Menu enter={enter} open={open}/>}
+    {room && (session || watching) ? <Table room={room} you={session?.player ?? ''} destination={session?.destination ?? ''} spectator={!session} leave={leave} again={() => session ? enter(room.mode) : leave()} open={open}/> : <Menu enter={enter} open={open}/>}
     {waiting && <Dialog title={status === 'offline' ? 'Connection interrupted' : status === 'retrying' ? 'Reconnecting to the workshop…' : 'Waking up the workshop…'} onClose={leave} icon={<Gift/>}>
       <div className="connection-dialog" role="status">{status === 'dialing' ? 'Opening a WebSocket to the workshop.' : status === 'joining' ? 'Connected. The server is preparing your seat.' : status === 'retrying' ? 'Trying the server again.' : error}</div>
       {status === 'offline' && connection.canRetry() && <button className="action primary wide" onClick={() => connection.retry()}>Retry connection</button>}
       <button className="text-button" onClick={leave}>Return to workshop</button>
     </Dialog>}
     {!waiting && overlay === 'help' && <HowTo onClose={close}/>}
+    {!waiting && overlay === 'watch' && <WatchMenu close={close} watch={code => { setOverlay(undefined); connection.watch(code) }}/>}
     {!waiting && overlay === 'settings' && <Settings onClose={close}/>}
     {!waiting && overlay === 'inspector' && <Inspector onClose={close}/>}
     {!room && !waiting && overlay === 'private' && <PrivateMenu invitation={invite} enter={enter} close={close}/>}

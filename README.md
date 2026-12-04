@@ -19,6 +19,16 @@ Open **http://localhost:8888**. The command builds Vite, then serves the bundle 
 
 Hold and drag a parcel with a mouse or touch. For keyboard play, focus a parcel button and choose **Shake** or **Unwrap**. To steal, select a revealed gift and choose **Try to steal**. During a battle, tap **Pull** or press **Space** as the marker crosses the gold band. Settings include independent audio levels, visual sound cues, reduced motion and graphics quality.
 
+## Features
+
+- **Shake your actual phone.** Tap **Enable phone shake**, then shake the phone. The server still decides the clue. Each gift has a material, weight, hollowness and number of loose pieces, and the browser synthesizes its rattle with Web Audio, so glass, wood and metal sound different. Phones also vibrate. [Details](docs/rules.md)
+- **AI table-mates and themed gifts.** Bots trash-talk and bluff about what they heard, and a private-table host can type a theme such as "90s nostalgia". The Netlify AI Gateway writes the words and gift descriptions ahead of time. The server validates everything and keeps every score and decision. [Details](docs/architecture.md)
+- **Latency-fair tug-of-war.** Clock sync and server-verified press timestamps let a player in Delhi and one in Frankfurt compete evenly. Add `?debug=1` to see the numbers.
+- **Redeploy resilience.** If the server is swapped mid-match the game shows a banner, freezes the clocks and resumes the same seats. The Private Table lobby shows a QR code for joining from a phone. [60 to 90 second demo script](docs/demo-script.md)
+- **Heist Globe and replays.** `/globe` is a live public wall of steals. Players who opt in appear only as their country. Every finished match has a read-only replay and a saveable **Heist of the Match** card.
+- **Crowd mode.** Watch any public or private table, send emotes, predict tugs and climb the fans' leaderboard. Spectators never affect the game.
+
+Every feature has a flag, for example `FEATURE_CROWD=0`. See [Release](docs/release.md) for the full list and the environment variables.
 ## What runs on Netlify Server
 
 | Netlify API | Gameplay |

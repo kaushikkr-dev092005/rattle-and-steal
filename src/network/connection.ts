@@ -1,12 +1,15 @@
 import { SOCKET_PATH, VERSION, type BattleView, type SendMessage, type ServerMessage } from '../../shared/protocol.ts'
-import { useWorkshop, type Session } from '../store/workshop.ts'
+import { emptyCrowd, useWorkshop, type Session } from '../store/workshop.ts'
 import { audio } from '../audio/engine.ts'
+import type { CrowdCounts } from '../../shared/crowd.ts'
 import { sanitizeFeatures } from '../../shared/features.ts'
 import { clockSample, estimateClock, MIN_SYNC_SAMPLES, SYNC_BURST, SYNC_INTERVAL_MS, type ClockSample } from '../../shared/clock.ts'
 import { vibrateForCue } from '../game/phoneShake.ts'
 
 const storageKey = 'rattle-seat-v1'
-type Join = Extract<SendMessage, { type: 'JOIN_ROOM' }>
+type Join = Extract<SendMessage, { type: 'JOIN_ROOM' | 'WATCH_ROOM' }>
+// Emote bursts waiting to be drawn as particles in the 3D scene. The scene drains this every frame.
+export const crowdLive = { bursts: [] as Array<{ counts: CrowdCounts; at: number }> }
 const state = useWorkshop.getState
 const update = useWorkshop.setState
 export const live = { clockOffset: 0, tension: 0, battleStep: -1, inertia: .5, rtt: 0, jitter: 0, samples: 0 }
@@ -44,6 +47,12 @@ class Connection {
     this.wanted = message
     this.connect()
   }
+  watch(code: string) {
+    audio.unlock()
+    this.leave()
+    this.wanted = { type: 'WATCH_ROOM', code }
+    this.connect()
+  }
   retry() {
     if (!this.wanted && !state().session) return
     this.retries = 0
@@ -57,7 +66,8 @@ class Connection {
     this.retries = 0
     this.lastBattle = undefined
     storeSession()
-    update({ status: 'idle', room: undefined, session: undefined, error: undefined, clue: undefined, restarting: false })
+    crowdLive.bursts.length = 0
+    update({ status: 'idle', room: undefined, session: undefined, error: undefined, clue: undefined, restarting: false, watching: undefined, crowd: emptyCrowd })
   }
   private close() {
     clearInterval(this.heartbeat)
@@ -188,7 +198,22 @@ class Connection {
         vibrateForCue(message.cue)
         update({ clue: message.cue, clueTick: state().clueTick + 1 })
         break
+      case 'WATCHING':
+        this.retries = 0
+        clearTimeout(this.timeout)
+        update({ watching: { code: message.code, id: message.id, name: message.name }, status: 'online', error: undefined, restarting: false, crowd: { ...state().crowd, fans: message.fans } })
+        break
+      case 'CROWD':
+        crowdLive.bursts.push({ counts: message.counts, at: performance.now() })
+        if (crowdLive.bursts.length > 40) crowdLive.bursts.shift()
+        update({ crowd: { ...state().crowd, energy: message.energy, fans: message.fans } })
+        break
+      case 'CROWD_BOARD': update({ crowd: { ...state().crowd, board: message.board, points: message.points } }); break
+      case 'PREDICT_RESULT':
+        update({ crowd: { ...state().crowd, points: message.points, result: { correct: message.correct, gained: message.gained, step: message.step } } })
+        break
       case 'ERROR':
+        if (state().watching) { update({ error: message.message }); break }
         if (message.expired || !state().session) {
           this.close()
           if (message.expired) { storeSession(); update({ session: undefined, room: undefined }); this.wanted = undefined }
