@@ -64,3 +64,8 @@ The harness models network delay and human timing, not real device clocks, Wi-Fi
 - Playwright private-table test: the lobby shows the QR image.
 
 Not covered: a real platform redeploy (the hosted `onShutdown` still needs a live verification) and scanning the QR with a physical phone camera.
+## Phase 5 coverage (globe and replay)
+
+`tests/globe.test.ts`: ring size and rate limit, coordinate coarsening, viewer cap and slow-viewer drop, malformed ring rejection, country centroids only for opted-in seats, no id, name, token or real place on the wall for seats that did not opt in, silence when the flag is off or a tug is defended, ring persistence across a restart, replay records without seed, token or place, the schema 2 archive, heist selection, replay id and heist visible only at results, and uniform 404s with rate limiting for replay access. `tooling/integration.mjs` joins a real globe viewer, plays a real match and asserts that the wall received the steal with none of the table's ids, tokens or names, then fetches the match's replay and checks for secrets. Playwright covers `/globe` (canvas, live state, practice heists), an unknown replay, the replay timeline of a finished Quick Table, and the heist box.
+
+Visual check: the globe was inspected in headless Chrome screenshots, which led to a thinner atmosphere, tube arcs and great-circle interpolation. Hardware GPU performance and phones are unmeasured.

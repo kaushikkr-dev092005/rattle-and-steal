@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { utimes } from 'node:fs/promises'
 import { base, WorkshopClient, pause } from './client.mjs'
 import { markerTime } from '../shared/marker.ts'
+import WebSocket from 'ws'
 
 const clients = []
 async function connect(origin) {
@@ -23,6 +24,11 @@ try {
   const denied = new WorkshopClient('https://example.invalid')
   clients.push(denied)
   await assert.rejects(() => denied.wait('READY'), /403/)
+  // A read-only globe viewer joins first and must only ever see anonymized steals.
+  const wall = []
+  const viewer = new WebSocket(base.replace(/^http/, 'ws') + '/api/globe', { origin: base })
+  viewer.on('message', data => wall.push(JSON.parse(data.toString())))
+  await new Promise((resolve, reject) => { viewer.once('open', resolve); viewer.once('error', reject) })
   const first = await connect()
   first.socket.send('a malformed payload')
   await first.wait('ERROR', msg => msg.message === 'Invalid workshop message.')
@@ -85,6 +91,21 @@ try {
   }
   const results = first.room
   assert.equal(results.players.length, 4)
+  await pause(150)
+  assert.equal(wall[0].type, 'GLOBE_SNAPSHOT')
+  const heists = wall.filter(message => message.type === 'GLOBE_EVENT')
+  assert.ok(heists.length >= 1, 'the steal reached the public globe')
+  const wallText = JSON.stringify(wall)
+  for (const secret of [...table.map(client => client.session.player), ...table.map(client => client.session.token), ...results.players.map(p => p.name)]) assert.ok(!wallText.includes(secret), 'the globe carries no player id, token or name')
+  assert.match(results.replay, /^[A-Za-z0-9_-]{16}$/)
+  const replay = await fetch(base + '/api/replay/' + results.replay)
+  assert.equal(replay.status, 200)
+  const record = await replay.json()
+  assert.equal(record.schema, 2)
+  assert.ok(record.timeline.some(entry => entry.t === 'battle'))
+  assert.ok(!/seed|token/.test(JSON.stringify(record)), 'the replay carries no seed or token')
+  assert.equal((await fetch(base + '/api/replay/AAAAAAAAAAAAAAAA')).status, 404)
+  viewer.close()
   assert.ok(results.players.every(player => player.inventory.length === 2))
   const fromPeers = await Promise.all(peers.map(client => phase(client, 'results')))
   assert.ok(fromPeers.every(room => JSON.stringify(room.players) === JSON.stringify(results.players)))

@@ -7,6 +7,10 @@ import { applyMove, advance, createMatch, nextWake, publicPlayers, shiftMatch, s
 import { AiService, BANTER_VARIANTS } from '../ai/service.ts'
 import { cleanTheme } from '../ai/sanitize.ts'
 import { derivedStream } from '../game/catalog.ts'
+import { GlobeFeed, placeFor, type Viewer } from '../globe/feed.ts'
+import { FICTIONAL_CITIES, GLOBE_PATH, type Place } from '../../shared/globe.ts'
+import { isReplayRecord, REPLAY_ID, type ReplayRecord } from '../../shared/replay.ts'
+import { buildReplay, REPLAY_TTL } from '../replay/build.ts'
 import { FAIR_DEFAULT, TICK_MS, type FairConfig } from '../battles/timing.ts'
 import { Checkpoints, netlifyStorage, type Checkpoint } from '../persistence/checkpoints.ts'
 import { cleanName, Limit } from '../security/admission.ts'
@@ -26,7 +30,7 @@ type Room = { match: Match; seats: Checkpoint['seats']; links: Map<string, Link>
 export interface Transport { send(data: string): void; close(code: number, reason: string): void; readonly bufferedAmount?: number }
 type Link = {
   socket: Transport; address: string; locality: string; seq: number; last: number; count: number; lastShake: number;
-  rtt: number; challenge?: { nonce: string; at: number }; room?: Room; seat?: Seat;
+  rtt: number; challenge?: { nonce: string; at: number }; room?: Room; seat?: Seat; geo?: { country?: string; countryName?: string };
 }
 export class Workshop {
   private rooms = new Map<string, Room>()
@@ -46,6 +50,10 @@ export class Workshop {
   readonly features: Features
   readonly ai: AiService
   readonly tug: FairConfig
+  readonly globe = new GlobeFeed()
+  private globeLimit = new Limit(30, 60_000)
+  private replays = new Limit(90, 60_000)
+  private globeSaved = 0
   constructor(checkpoints = new Checkpoints(), capacity = ROOM_CAPACITY, features: Features = readFeatures(process.env), ai: AiService = new AiService({ env: process.env })) {
     this.checkpoints = checkpoints
     this.capacity = capacity
@@ -66,7 +74,39 @@ export class Workshop {
     const variant = match.banterId ?? '0'
     const banter: Context['banter'] = (event, who, extra) => who.personality
       ? this.ai.line(variant, who.personality, event, derivedStream(match.seed, 'banter:' + match.step + ':' + event + ':' + who.id), extra?.sound) : undefined
-    return { ...(this.features.aiMates && { banter }), ...(this.features.fairTug && { fair: this.tug }) }
+    const steal: Context['steal'] = (from, to) => this.emitGlobe(room, from, to)
+    return { ...(this.features.aiMates && { banter }), ...(this.features.fairTug && { fair: this.tug }), ...(this.features.globe && { steal }) }
+  }
+  // Seats that opted in appear at their country. Everyone else, and every bot, gets a fictional town chosen from the match seed.
+  private placeOf(room: Room, id: string): Place {
+    const seat = Object.values(room.seats).find(row => row.player === id)
+    if (seat?.place) return seat.place
+    const pick = parseInt(digest(room.match.seed + ':' + id).slice(0, 8), 16)
+    return FICTIONAL_CITIES[pick % FICTIONAL_CITIES.length]
+  }
+  private emitGlobe(room: Room, from: string, to: string) {
+    const origin = this.placeOf(room, from)
+    let target = this.placeOf(room, to)
+    if (target.label === origin.label) target = FICTIONAL_CITIES[(FICTIONAL_CITIES.findIndex(city => city.label === origin.label) + 7) % FICTIONAL_CITIES.length]
+    this.globe.push(origin, target)
+  }
+  // Read-only public wall. Only anonymized steals are ever sent, and never anything about a table in progress.
+  canWatchGlobe(address: string) { return this.features.globe && this.ready && this.globeLimit.allow(address, Date.now()) && this.globe.viewerCount < 200 }
+  attachGlobe(socket: Transport & { close(code: number, reason: string): void }) {
+    const viewer: Viewer = socket
+    return {
+      open: () => { if (!this.globe.attach(viewer)) socket.close(1013, 'The wall is full') },
+      message: (raw: unknown) => { if (typeof raw !== 'string' || raw.length > 64) { socket.close(1009, 'Read-only wall'); this.globe.detach(viewer) } },
+      close: () => this.globe.detach(viewer),
+    }
+  }
+  // A finished match as a public, read-only timeline. Unknown, malformed and expired ids all look the same.
+  async replay(id: string, address: string): Promise<ReplayRecord | undefined> {
+    if (!this.features.replay || !REPLAY_ID.test(id) || !this.replays.allow(address, Date.now())) return
+    const live = [...this.rooms.values()].find(room => room.match.replayId === id && room.match.phase === 'results')
+    const stored = live ? buildReplay(live.match, id, Date.now()) : await this.checkpoints.read('replay/' + id)
+    if (!isReplayRecord(stored) || stored.id !== id || Date.now() - stored.createdAt > REPLAY_TTL) return
+    return stored
   }
   async start() {
     this.eventLoop.enable()
@@ -77,8 +117,18 @@ export class Workshop {
     ])
     clearTimeout(timeout)
     for (const row of rows) this.restore(row)
+    if (this.features.globe) {
+      let wait: ReturnType<typeof setTimeout> | undefined
+      this.globe.load(await Promise.race([this.checkpoints.read('globe/ring'), new Promise<undefined>(resolve => { wait = setTimeout(() => resolve(undefined), 800) })]))
+      clearTimeout(wait)
+    }
     this.ready = true
     this.startMaintenance()
+  }
+  private saveGlobe(now = Date.now()) {
+    this.globeSaved = now
+    this.globe.dirty = false
+    this.checkpoints.put('globe/ring', this.globe.ring)
   }
   private startMaintenance() {
     clearInterval(this.maintenance)
@@ -86,8 +136,8 @@ export class Workshop {
     this.maintenance.unref()
   }
   canUpgrade(address: string) { return this.ready && this.links.size < SOCKET_CAPACITY && this.upgrades.allow(address, Date.now()) }
-  attach(socket: Transport, address: string, locality: string) {
-    const link: Link = { socket, address, locality, seq: 0, last: Date.now(), count: 0, lastShake: 0, rtt: 0 }
+  attach(socket: Transport, address: string, locality: string, geo?: { country?: string; countryName?: string }) {
+    const link: Link = { socket, address, locality, seq: 0, last: Date.now(), count: 0, lastShake: 0, rtt: 0, geo }
     this.links.add(link)
     return { open: () => { this.send(link, { type: 'READY', features: this.advertised }); this.clock(link) }, message: (raw: unknown) => this.receive(link, raw), close: () => this.detach(link) }
   }
@@ -234,7 +284,9 @@ export class Workshop {
     const player = randomBytes(9).toString('base64url')
     const name = cleanName(message.name) || names[randomInt(names.length)] + ' ' + randomInt(10, 100)
     const destination = (message.location && link.locality) || destinations[randomInt(destinations.length)]
-    const seat: Seat = { player, destination, actions: [] }
+    // The same optional consent that puts a city on the private gift tag lets the globe show this seat's country, at its centroid.
+    const place = message.location && link.geo?.country ? placeFor(link.geo.countryName || '', link.geo.country) : undefined
+    const seat: Seat = { player, destination, actions: [], ...(place && { place }) }
     room.seats[digest(token)] = seat
     room.match.players.push({ id: player, name, connected: true, steals: 0 })
     this.bind(link, room, seat, token)
@@ -345,6 +397,10 @@ export class Workshop {
     if (step !== match.step) {
       if (match.phase === 'results') {
         const players = publicPlayers(match)
+        if (this.features.replay && !match.replayId) {
+          match.replayId = randomBytes(12).toString('base64url')
+          this.checkpoints.put('replay/' + match.replayId, buildReplay(match, match.replayId, Date.now()))
+        }
         this.checkpoints.archive(this.row(room), { winners: match.winners, players }, { matches: 1, humans: players.filter(p => !p.bot).length, steals: players.reduce((n, p) => n + p.steals, 0) })
       }
       this.commit(room)
@@ -360,6 +416,7 @@ export class Workshop {
   }
   private sweep() {
     const now = Date.now()
+    if (this.globe.dirty && now - this.globeSaved > 30_000) this.saveGlobe(now)
     this.admission.clean(now)
     this.upgrades.clean(now)
     for (const link of this.links) if (!link.room && now - link.last > 28_000) { link.socket.close(1008, 'Join session idle'); this.detach(link) }
@@ -416,6 +473,7 @@ export class Workshop {
     clearInterval(this.maintenance)
     this.eventLoop.disable()
     const frozenAt = Date.now()
+    if (this.globe.dirty) this.saveGlobe(frozenAt)
     for (const room of this.rooms.values()) {
       clearTimeout(room.timer)
       if (!room.dormant) {

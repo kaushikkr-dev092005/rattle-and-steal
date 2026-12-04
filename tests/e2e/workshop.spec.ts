@@ -103,6 +103,19 @@ test('Quick Table completes a two-round game and can play again', async ({ page 
   expect(game.room.players.every(player => player.inventory.length === 2)).toBeTruthy()
   expect(game.opened).toBeTruthy()
   expect(game.errors).toEqual([])
+  const finished = game.room!
+  expect(finished.replay).toMatch(/^[A-Za-z0-9_-]{16}$/)
+  if (finished.heist) {
+    await expect(page.locator('.heist-box')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Save card' })).toBeVisible()
+  }
+  const replayPage = await page.context().newPage()
+  await replayPage.goto('/replay/?id=' + finished.replay)
+  await expect(replayPage.getByRole('heading', { name: 'Match replay' })).toBeVisible()
+  await expect(replayPage.getByRole('heading', { name: 'Final haul' })).toBeVisible()
+  await replayPage.getByRole('button', { name: 'Next' }).click()
+  await expect(replayPage.getByRole('list', { name: 'Match timeline' }).locator('li')).toHaveCount(1)
+  await replayPage.close()
   await page.getByRole('button', { name: 'Play Again' }).click()
   await expect(page.getByRole('region', { name: '3D tabletop' })).toBeVisible()
 })
@@ -236,6 +249,21 @@ test('?debug=1 shows a clock-sync estimate built from at least eight samples', a
   const text = await overlay.innerText()
   for (const label of ['rtt', 'offset', 'jitter', 'compensation']) expect(text).toContain(label)
   expect(Number(/rtt ([\d.]+) ms/.exec(text)![1])).toBeLessThan(200)
+})
+test('/globe is a live wall that is never empty and an unknown replay is a friendly dead end', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.goto('/globe')
+  await expect(page.getByRole('heading', { name: 'Heist Globe' })).toBeVisible()
+  await expect(page.locator('.globe-stage canvas')).toBeVisible()
+  await expect(page.locator('.globe-state')).toContainText('Live', { timeout: 10_000 })
+  await expect(page.getByRole('list', { name: 'Recent heists' }).locator('li').first()).toContainText('practice heist', { timeout: 10_000 })
+  expect(await page.locator('.globe-stage canvas').evaluate(canvas => (canvas as HTMLCanvasElement).width)).toBeGreaterThan(100)
+  await page.goto('/replay/?id=AAAAAAAAAAAAAAAA')
+  await expect(page.getByRole('heading', { name: 'Replay not found' })).toBeVisible()
+  await page.goto('/replay/?id=not%20valid')
+  await expect(page.getByRole('heading', { name: 'Game' }).or(page.getByRole('heading', { name: 'Rattle and Steal' }))).toBeVisible()
+  expect(errors).toEqual([])
 })
 test('a closed invitation produces a recoverable error', async ({ page }) => {
   await page.goto('/?table=00000')

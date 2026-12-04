@@ -55,3 +55,6 @@ On a private table the host can type a theme such as "90s nostalgia" before pres
 ## Fair pulls
 
 Your pull is timed by when you pressed, not when the server heard about it. The server measures your connection and allows up to 150 ms of lag compensation. Players in Delhi and Frankfurt compete on equal terms. The marker's speed changes from beat to beat, so watch the marker, not the clock.
+## The Heist Globe and replays
+
+Every steal draws an arc on the public Heist Globe at `/globe`. Places are invented towns unless a player chose to share their country, and then only the country appears. When a match ends you can save a card of the match's most dramatic tug and copy a link to a replay of its timeline.

@@ -1,9 +1,10 @@
 import { getStore } from '@netlify/blobs'
 import type { Match } from '../game/match.ts'
+import type { Place } from '../../shared/globe.ts'
 
 export type Checkpoint = {
   schema: 1; match: Match; expires: number; frozenAt?: number;
-  seats: Record<string, { player: string; destination: string; actions: string[] }>;
+  seats: Record<string, { player: string; destination: string; actions: string[]; place?: Place }>;
 }
 type Operation = { key: string; value: unknown; attempt: number }
 export interface Storage {
@@ -51,8 +52,16 @@ export class Checkpoints {
   remove(code: string) { this.enqueue('room/' + code, null) }
   archive(row: Checkpoint, result: unknown, stats: unknown) {
     const key = row.match.code + '-' + row.match.seed.slice(0, 16)
-    this.enqueue('match/' + key, { schema: 1, mode: row.match.mode, result, events: row.match.events })
+    // Schema 2 adds the seed, the judged press tape and the structured timeline to the original text log. It is audit data
+    // kept server-side. Replaying the exact match would also need every player action, which is not recorded.
+    this.enqueue('match/' + key, { schema: 2, mode: row.match.mode, result, events: row.match.events, seed: row.match.seed, tape: row.match.tape ?? [], timeline: row.match.timeline ?? [] })
     this.enqueue('stats/' + key, { schema: 1, mode: row.match.mode, stats })
+  }
+  // Generic keyed records (replays, the globe ring). Same coalescing queue and retries as checkpoints.
+  put(key: string, value: unknown) { this.enqueue(key, value) }
+  async read(key: string) {
+    if (!this.store) return
+    try { return await this.store.get(key) ?? undefined } catch { this.failed = true }
   }
   private enqueue(key: string, value: unknown) {
     if (!this.store) return

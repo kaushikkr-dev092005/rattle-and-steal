@@ -13,12 +13,13 @@ export type GiftView = { id: string; style: number; slot: number; owner?: string
 export type PlayerView = { id: string; name: string; bot: boolean; connected: boolean; assisted: boolean; seat: number; steals: number; score: number; inventory: Treasure[] }
 export type BattleView = { gift: string; attacker: string; defender: string; start: number; end: number; targets: number[]; tension: number; speeds?: number[] }
 export type GameEvent = { kind: 'reveal' | 'steal' | 'defend' | 'round' | 'reaction' | 'banter'; text: string; at: number }
+export type HeistView = { attacker: string; defender: string; gift: string; value: number; margin: number; stolen: boolean }
 export type ThemeView = { text: string; status: 'pending' | 'ready' | 'fallback' }
 export type RoomView = {
   code: string; mode: Mode; phase: Phase; step: number; round: number; at: number; deadline: number;
   host?: string; actor?: string; players: PlayerView[]; gifts: GiftView[]; inspected: string[];
   battle?: BattleView; reveal?: { gift: string; player: string; at: number; until: number };
-  order: string[]; events: GameEvent[]; winners: string[]; theme?: ThemeView;
+  order: string[]; events: GameEvent[]; winners: string[]; theme?: ThemeView; replay?: string; heist?: HeistView;
 }
 export type SoundCue = { gift: string; clue: string; inertia: number; intensity?: number; acoustic?: AcousticSignature; hits: Array<{ delay: number; hz: number; tail: number; tone: number; lowpass: number; gain: number; sweep: number }>; pan: number }
 export type Metrics = { uptime: number; rooms: number; capacity: number; sockets: number; players: number; battles: number; tickHz: number; eventLoopMs: number; eventLoopUse: number; heapMb: number; pending: number; persistence: string; reconnects: number }

@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client'
-import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type PointerEvent } from 'react'
 import { ArrowRight, CircleHelp, Gift, Globe, LockKeyhole, Radio, Sparkles, Users } from 'lucide-react'
 import '@fontsource-variable/cinzel/wght.css'
 import '@fontsource-variable/cormorant-garamond/wght.css'
@@ -15,6 +15,8 @@ import { Dialog, HowTo, Inspector, Ornament, Settings, Toolbar } from './compone
 import { Table } from './components/Table.tsx'
 import { TitleScene } from './scenes/TitleScene.tsx'
 
+const GlobePage = lazy(() => import('./pages/GlobePage.tsx'))
+const ReplayPage = lazy(() => import('./pages/ReplayPage.tsx'))
 type Overlay = 'help' | 'settings' | 'inspector' | 'private'
 const motes = Array.from({ length: 23 }, (_, i) => ({
   x: 38 + ((i * 23) % 64), y: (i * 37) % 100, size: i % 6 === 0 ? 4 : i % 2 === 0 ? 3 : 2, duration: 7 + (i % 9), offset: -(i * 1.313),
@@ -51,7 +53,7 @@ function Menu({ enter, open }: { enter: (mode: Mode) => void; open: (overlay: Ov
       </div>
       <button className="text-button how" onClick={() => open('help')}><CircleHelp size={16}/> How to Play</button>
     </section>
-    <footer className="menu-footer"><div><span><Users size={14}/> 1–4 Players</span><i/><span><Sparkles size={14}/> Holiday Party Game</span></div><button className="text-button" onClick={() => open('inspector')}><Radio size={15}/> Behind the Workshop <ArrowRight size={13}/></button></footer>
+    <footer className="menu-footer"><div><span><Users size={14}/> 1–4 Players</span><i/><span><Sparkles size={14}/> Holiday Party Game</span></div><span className="footer-links"><a className="text-button" href="/globe"><Globe size={15}/> Heist Globe</a><button className="text-button" onClick={() => open('inspector')}><Radio size={15}/> Behind the Workshop <ArrowRight size={13}/></button></span></footer>
   </main>
 }
 function PrivateMenu({ invitation, enter, close }: { invitation: string; enter: (mode: Mode, code?: string) => void; close: () => void }) {
@@ -119,4 +121,14 @@ function App() {
     {!room && !waiting && overlay === 'private' && <PrivateMenu invitation={invite} enter={enter} close={close}/>}
   </div>
 }
-createRoot(document.getElementById('root')!).render(<App/>)
+// /globe and /replay/:id are read-only pages and are loaded on demand. Everything else is the game.
+function Root() {
+  const reduced = useWorkshop(s => s.settings.reduced)
+  useEffect(() => { document.documentElement.dataset.motion = reduced ? 'reduced' : 'full' }, [reduced])
+  const path = location.pathname.replace(/\/+$/, '')
+  const replay = /^\/replay\/([A-Za-z0-9_-]{1,64})$/.exec(path) ?? (path === '/replay' ? /^([A-Za-z0-9_-]{1,64})$/.exec(new URLSearchParams(location.search).get('id') ?? '') : null)
+  if (path === '/globe') return <Suspense fallback={<main className="replay-page"><p role="status">Warming up the globe…</p></main>}><GlobePage/></Suspense>
+  if (replay) return <Suspense fallback={<main className="replay-page"><p role="status">Finding the replay…</p></main>}><ReplayPage id={replay[1]}/></Suspense>
+  return <App/>
+}
+createRoot(document.getElementById('root')!).render(<Root/>)

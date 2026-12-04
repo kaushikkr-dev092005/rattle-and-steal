@@ -1,0 +1,3 @@
+# Client-routed pages: serve the app shell.
+/globe /index.html 200!
+/replay/* /index.html 200!

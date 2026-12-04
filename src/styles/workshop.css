@@ -323,3 +323,25 @@ kbd { font: 650 10px 'DM Sans Variable', sans-serif; border: 1px solid #6e491c75
 .qr-figure { margin: 10px auto 2px; display: grid; justify-items: center; gap: 4px }
 .qr-figure figcaption { font-size: 12px; color: #d2b992 }
 .qr-code { width: 148px; height: 148px; border-radius: 8px; background: #fff }
+
+.footer-links { display: inline-flex; align-items: center; gap: 14px; flex-wrap: wrap }
+.globe-page, .replay-page { min-height: 100dvh; padding: 14px 16px 28px; color: #f1e3c8; background: radial-gradient(ellipse at 50% 0%, #1d2b3a, #0b1118 70%); overflow-y: auto }
+.globe-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; max-width: 1100px; margin: 0 auto }
+.globe-head h1 { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: 22px; font-family: "Cinzel Variable", Georgia, serif }
+.globe-state { font-size: 12px; color: #d2b992 }
+.globe-state.live::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #6fd6c4 }
+.globe-stage { width: min(100%, 880px); height: min(72dvh, 640px); margin: 8px auto 0; touch-action: none; cursor: grab }
+.globe-list { list-style: none; max-width: 760px; margin: 6px auto; padding: 0; display: grid; gap: 4px; font-size: 13px }
+.globe-list li.sample { opacity: .6 }
+.globe-note { max-width: 760px; margin: 10px auto; font-size: 12px; color: #b9a98a; text-align: center }
+.replay-page h1, .replay-page h2 { font-family: "Cinzel Variable", Georgia, serif }
+.replay-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px; max-width: 1100px; margin: 18px auto }
+.replay-controls { display: flex; align-items: center; gap: 8px; margin: 12px 0; flex-wrap: wrap }
+.replay-timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 14px }
+.replay-timeline li { padding: 7px 10px; border-left: 3px solid #d2b992; background: rgba(255, 255, 255, .04); border-radius: 0 6px 6px 0; animation: clue .3s ease-out }
+.replay-timeline li.battle { border-color: #ff9a6b }
+.replay-timeline .tug { display: block; height: 5px; margin-top: 5px; border-radius: 3px; background: rgba(255, 255, 255, .15); overflow: hidden }
+.replay-timeline .tug i { display: block; height: 100%; background: #ffd27a }
+.heist-canvas { width: 100%; max-width: 600px; height: auto; display: block; margin: 8px 0; border-radius: 10px }
+.heist-box { margin: 10px auto; max-width: 520px; padding: 10px 14px; border: 1px solid rgba(210, 185, 146, .4); border-radius: 12px; background: rgba(20, 14, 10, .45); text-align: center }
+.heist-box p { margin: 6px 0 }

@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto'
 import { MAX_INSPECTIONS, ROUNDS, type ClientMessage, type GameEvent, type GiftView, type Mode, type Phase, type PlayerView, type RoomView, type SoundCue, type ThemeView } from '../../shared/protocol.ts'
 import { createBattle, publicBattle, pull, pullFair, strength, updateTension, TICK_MS, type Battle, type FairConfig } from '../battles/timing.ts'
 import { botPullTimes, chooseBotAction, personalities, reactions, type Personality } from '../bots/strategy.ts'
+import { heistOfTheMatch, type ReplayEntry } from '../../shared/replay.ts'
 import type { BanterEvent } from '../ai/personas.ts'
 import type { GiftSpec } from '../ai/packs.ts'
 import { acousticSignature, catalog, clueDescriptions, derivedStream, soundCue } from './catalog.ts'
@@ -14,11 +15,11 @@ export type Match = {
   inspected: string[]; heard: Record<string, string>; botAt: number; events: GameEvent[]; battle?: Battle;
   reveal?: RoomView['reveal']; winners: string[];
   // Optional, additive fields. A themed pack re-skins names, clues and acoustics only. Values, rarity and models stay the catalog's.
-  theme?: ThemeView; pack?: GiftSpec[]; banterId?: string; tape?: PressRecord[];
+  theme?: ThemeView; pack?: GiftSpec[]; banterId?: string; tape?: PressRecord[]; timeline?: ReplayEntry[]; replayId?: string;
 }
 // Bot banter. Lines are written ahead of time and chosen with a stream that never touches match.draws, so words cannot change outcomes.
 export type BanterProvider = (event: BanterEvent, who: Player, extra?: { sound?: string }) => string | undefined
-export type Context = { banter?: BanterProvider; fair?: FairConfig }
+export type Context = { banter?: BanterProvider; fair?: FairConfig; steal?: (from: string, to: string) => void }
 // Every judged press, accepted or not, with the sender's claimed server time and the server's receive time.
 export type PressRecord = { k: 'press'; step: number; p: string; claimed: number; received: number; ok: boolean; why?: string }
 const TAPE_CAP = 300
@@ -42,6 +43,11 @@ export function shuffle<T>(match: Match, values: T[]) {
     ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
   }
   return shuffled
+}
+const TIMELINE_CAP = 160
+function record(match: Match, entry: ReplayEntry) {
+  const line = match.timeline ??= []
+  if (line.length < TIMELINE_CAP) line.push(entry)
 }
 function note(match: Match, kind: GameEvent['kind'], text: string, at: number) {
   match.events.push({ kind, text, at })
@@ -71,6 +77,7 @@ function beginRound(match: Match, now: number) {
   const styles = shuffle(match, [0, 1, 2, 3, 4])
   match.gifts = contents.map((content, slot) => ({ id: `${match.round}-${slot}`, slot, style: styles[slot], content, contests: 0 }))
   note(match, 'round', `Round ${match.round} begins.`, now)
+  record(match, { t: 'round', at: now, round: match.round })
   setActor(match, match.order[0], now)
 }
 export function startMatch(match: Match, now: number) {
@@ -115,11 +122,17 @@ export function publicPlayers(match: Match): PlayerView[] {
     return { id, name, bot: !!personality, connected: connected && !personality, assisted: !connected && !personality, seat, steals, inventory, score: inventory.reduce((sum, gift) => sum + gift.value, 0) }
   })
 }
+function heistView(match: Match): RoomView['heist'] {
+  if (match.phase !== 'results') return
+  const heist = heistOfTheMatch(match as Pick<Match, 'timeline'> & { timeline: ReplayEntry[] })
+  return heist && { attacker: heist.attacker, defender: heist.defender, gift: heist.gift.name, value: heist.gift.value, margin: Math.round(heist.margin * 1000) / 1000, stolen: heist.stolen }
+}
 export function snapshot(match: Match, viewer: string, at: number): RoomView {
   const { code, mode, phase, step, round, deadline, actor, order, reveal, winners } = match
   return {
     code, mode, phase, step, round, deadline, actor, at, order, reveal, winners,
     host: match.players[0]?.id, players: publicPlayers(match), gifts: match.gifts.map(g => giftView(g, match)), ...(match.theme && { theme: { ...match.theme } }),
+    ...(match.phase === 'results' && match.replayId && { replay: match.replayId }), ...(heistView(match) && { heist: heistView(match) }),
     inspected: viewer === actor ? [...match.inspected] : [],
     events: match.events.slice(-12), battle: match.battle && publicBattle(match.battle),
   }
@@ -139,6 +152,7 @@ function revealGift(match: Match, gift: Gift, id: string, now: number, ctx?: Con
   note(match, 'reveal', `${name} unwrapped ${treasure.name}.${extra}`, now)
   match.reveal = { gift: gift.id, player: id, at: now, until: now + 2700 }
   changePhase(match, 'reveal', match.reveal.until)
+  record(match, { t: 'reveal', at: now, player: id, gift: treasure })
   say(match, ctx, player(match, id), 'reveal', now)
 }
 function nextTurn(match: Match, now: number, ctx?: Context) {
@@ -173,10 +187,19 @@ function beginBattle(match: Match, gift: Gift, id: string, now: number, ctx?: Co
   match.battle = battle
   changePhase(match, 'battle', battle.end + (battle.grace ?? 0))
 }
+// One force per beat, zero for a beat nobody pulled on. The stored pulls array is sparse.
+const perBeat = (battle: Battle, id: string) => Array.from({ length: battle.targets.length }, (_, beat) => Math.round((battle.pulls[id][beat] ?? 0) * 1000) / 1000)
 function finishBattle(match: Match, now: number, ctx?: Context) {
   const battle = match.battle!
   const gift = match.gifts.find(g => g.id === battle.gift)!
-  if (strength(battle, battle.attacker) > strength(battle, battle.defender)) {
+  const stolen = strength(battle, battle.attacker) > strength(battle, battle.defender)
+  record(match, {
+    t: 'battle', at: now, attacker: battle.attacker, defender: battle.defender, gift: treasureOf(match, gift.content), targets: [...battle.targets],
+    ...(battle.speeds && { speeds: [...battle.speeds] }), winner: stolen ? battle.attacker : battle.defender,
+    forces: { [battle.attacker]: perBeat(battle, battle.attacker), [battle.defender]: perBeat(battle, battle.defender) },
+  })
+  if (stolen) {
+    ctx?.steal?.(battle.defender, battle.attacker)
     gift.owner = battle.attacker
     player(match, battle.attacker)!.steals++
     note(match, 'steal', `${player(match, battle.attacker)!.name} stole ${treasureOf(match, gift.content).name}!`, now)

@@ -7,6 +7,7 @@ import { enablePhoneShake, motionSupported, touchDevice, usePhoneShake } from '.
 import { planRattle } from '../audio/rattle.ts'
 import { connection, live, pressStamp, serverNow } from '../network/connection.ts'
 import { markerPos } from '../../shared/marker.ts'
+import { saveCard } from '../game/heistCard.ts'
 import { useWorkshop } from '../store/workshop.ts'
 import { Ornament } from './Overlays.tsx'
 
@@ -104,7 +105,23 @@ function Reveal({ gift, who }: { gift: GiftView; who: string }) {
     <p>{treasure.model === 'coal' ? 'At least the fireplace is grateful.' : treasure.model === 'tin' ? 'One vintage container of absolutely nothing.' : 'One gift closer to a full haul.'}</p>
   </div>
 }
+function HeistBox({ room }: { room: RoomView }) {
+  const [copied, setCopied] = useState(false)
+  const heist = room.heist!
+  const name = (id: string) => room.players.find(p => p.id === id)?.name ?? 'Someone'
+  const link = room.replay ? new URL('/replay/?id=' + room.replay, location.origin).href : ''
+  return <div className="heist-box">
+    <div className="turn-kicker"><Sparkles size={15}/> Heist of the Match</div>
+    <p><strong>{name(heist.attacker)}</strong> {heist.stolen ? 'stole' : 'went for'} <strong>{heist.gift}</strong> {heist.stolen ? 'from' : 'but'} {name(heist.defender)}{heist.stolen ? '' : ' held on'}.</p>
+    <div className="results-actions">
+      <button className="action secondary" onClick={() => saveCard({ attacker: name(heist.attacker), defender: name(heist.defender), gift: heist.gift, value: heist.value, stolen: heist.stolen, margin: heist.margin })}>Save card</button>
+      {link && <button className="action secondary" onClick={() => { void navigator.clipboard?.writeText(link).then(() => setCopied(true)).catch(() => setCopied(false)) }}>{copied ? 'Link copied' : 'Copy replay link'}</button>}
+      {link && <a className="text-button" href={link}>Open replay</a>}
+    </div>
+  </div>
+}
 function Results({ room, you, again, leave }: { room: RoomView; you: string; again: () => void; leave: () => void }) {
+  const replays = useWorkshop(s => s.features.replay)
   const ranked = [...room.players].sort((a, b) => b.score - a.score)
   const won = room.winners.includes(you)
   return <section className="results">
@@ -114,6 +131,7 @@ function Results({ room, you, again, leave }: { room: RoomView; you: string; aga
       <h1>{room.winners.length > 1 ? 'Shared victory' : won ? 'You win the exchange!' : ranked[0].name + ' wins!'}</h1>
       <div className="podium" aria-label="Winner podium">{ranked.slice(0, 3).map((p, i) => <div key={p.id} className={'place place-' + i}><Crown size={i === 0 ? 28 : 19}/><strong>{p.name}</strong><span>{p.score} pts</span></div>)}</div>
       <ol className="rankings">{ranked.map((p, i) => <li key={p.id}><span className="placing">{ranked.findIndex(other => other.score === p.score) + 1}</span><div><strong>{p.name}{p.id === you ? ' · You' : p.bot ? ' · Bot' : ''}</strong><small>{p.inventory.map(g => g.name).join(' · ')}{p.steals > 0 ? ' · ' + p.steals + ' steals' : ''}</small></div><b>{ranked[i].score}</b></li>)}</ol>
+      {replays && room.heist && <HeistBox room={room}/>}
       {room.events.filter(e => e.kind === 'steal' || e.kind === 'reaction').slice(-1).map((e, i) => <p className="highlight" key={i}>“{e.text}”</p>)}
       <div className="results-actions"><button className="action primary" onClick={again}>Play Again <ArrowRight size={17}/></button><button className="action secondary" onClick={leave}>Return to Workshop</button></div>
     </div>
