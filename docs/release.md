@@ -62,3 +62,13 @@ Turn order and steals vary. If recording the demo, use a live battle from the sa
 1. Open `https://<site>/api/health`. `ai.mode` should be `direct` and `ai.gateway.anthropicKey` should be `true`.
 2. If it says `off` with every gateway value `false`, the Server process did not receive the variables. Enable the Function fallback: add `[functions]` with `directory = "netlify/ai-function"` to `netlify.toml`, set `AI_MODE=function`, `AI_PROXY_SECRET` (32 or more random characters) and `AI_FUNCTION_URL=https://<site>/.netlify/functions/ai-complete`, then redeploy. This path has not been exercised against a real deploy.
 3. Kill switch: set `AI_ENABLED=0`. Individual features: `FEATURE_AI_MATES=0`, `FEATURE_THEME_PACKS=0`. The Free plan limit is 90 credits per minute per team, which is why all text is generated once per table and cached.
+### Demo environment variables
+
+| Variable | Purpose |
+| --- | --- |
+| `DEMO_MODE=1` | Enables `POST /api/__demo/graceful-restart`. Leave unset in normal operation. |
+| `DEMO_SECRET` | 16 or more random characters. Sent in the `x-demo-secret` header. Never commit it. |
+| `FEATURE_RESILIENCE`, `FEATURE_QR`, `FEATURE_FAIR_TUG`, `FEATURE_PHONE_SHAKE`, `FEATURE_ACOUSTICS`, `FEATURE_AI_MATES`, `FEATURE_THEME_PACKS` | Set to `0` to switch a feature off without a code change. |
+| `TUG_MAX_COMP_MS` | Latency compensation cap for the tug-of-war (default 150, maximum 300). |
+
+The full 60 to 90 second walkthrough, including the restart beat, is in [demo-script.md](demo-script.md).

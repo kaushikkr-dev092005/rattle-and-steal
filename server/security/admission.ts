@@ -32,6 +32,14 @@ export function sameOrigin(request: Request, canonical?: string) {
       && (origin.origin === actual.origin || origin.origin === site?.origin)
   } catch { return false }
 }
+// The demo endpoint exists only when DEMO_MODE=1 and requests carry the secret (at least 16 characters) in x-demo-secret.
+export function demoAuthorized(env: Record<string, string | undefined>, header: string | null) {
+  const secret = env.DEMO_SECRET
+  if (env.DEMO_MODE !== '1' || !secret || secret.length < 16 || !header || header.length !== secret.length) return false
+  let diff = 0
+  for (let i = 0; i < secret.length; i++) diff |= secret.charCodeAt(i) ^ header.charCodeAt(i)
+  return diff === 0
+}
 export function cleanName(input: string | undefined) {
   return input?.normalize('NFKC').replace(/[^\p{L}\p{N}\p{M} .'-]/gu, '').trim().replace(/\s+/g, ' ').slice(0, 22) || ''
 }

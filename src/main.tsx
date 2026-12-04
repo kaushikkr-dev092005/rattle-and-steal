@@ -85,6 +85,7 @@ function App() {
   const status = useWorkshop(s => s.status)
   const settings = useWorkshop(s => s.settings)
   const error = useWorkshop(s => s.error)
+  const restarting = useWorkshop(s => s.restarting)
   useEffect(() => { connection.restore() }, [])
   useEffect(() => { document.documentElement.dataset.motion = settings.reduced ? 'reduced' : 'full' }, [settings.reduced])
   function open(type: Overlay) { audio.unlock(); audio.play('tap'); setOverlay(type) }
@@ -103,6 +104,7 @@ function App() {
   const debug = new URLSearchParams(location.search).get('debug') === '1'
   return <div className={'game ' + (room ? 'playing' : 'menu')}>
     {debug && <DebugOverlay/>}
+    {restarting && status !== 'online' && <div className="restart-banner" role="status"><Gift size={16}/> Santa's elves are swapping the server&hellip; your table is saved.</div>}
     {room && <div className="table-backdrop"/>}
     <Toolbar onOpen={open}/>
     {room && session ? <Table room={room} you={session.player} destination={session.destination} leave={leave} again={() => enter(room.mode)} open={open}/> : <Menu enter={enter} open={open}/>}

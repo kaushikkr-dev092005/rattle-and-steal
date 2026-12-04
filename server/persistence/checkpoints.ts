@@ -2,7 +2,7 @@ import { getStore } from '@netlify/blobs'
 import type { Match } from '../game/match.ts'
 
 export type Checkpoint = {
-  schema: 1; match: Match; expires: number;
+  schema: 1; match: Match; expires: number; frozenAt?: number;
   seats: Record<string, { player: string; destination: string; actions: string[] }>;
 }
 type Operation = { key: string; value: unknown; attempt: number }

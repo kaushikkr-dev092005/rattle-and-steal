@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "test:integration": "node tooling/integration.mjs",
+    "test:resilience": "node tooling/resilience.mjs",
     "load": "node tooling/load.mjs",
     "measure": "node tooling/measure.mjs"
   },
@@ -25,6 +26,7 @@
     "@react-three/drei": "10.7.7",
     "@react-three/fiber": "9.5.0",
     "lucide-react": "0.562.0",
+    "qrcode-generator": "2.0.4",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "three": "0.181.2",

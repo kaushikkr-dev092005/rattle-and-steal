@@ -16,10 +16,10 @@ export type Session = { code: string; player: string; token: string; destination
 type Store = {
   status: 'idle' | 'dialing' | 'joining' | 'online' | 'retrying' | 'offline';
   room?: RoomView; session?: Session; error?: string; clue?: SoundCue; clueTick: number;
-  latency?: number; features: Features; motion: 'off' | 'on' | 'denied' | 'unsupported'; settings: Preferences; setSettings: (changes: Partial<Preferences>) => void;
+  latency?: number; restarting: boolean; features: Features; motion: 'off' | 'on' | 'denied' | 'unsupported'; settings: Preferences; setSettings: (changes: Partial<Preferences>) => void;
 }
 export const useWorkshop = create<Store>(set => ({
-  status: 'idle', settings: preferences(), clueTick: 0, features: NO_FEATURES, motion: 'off',
+  status: 'idle', settings: preferences(), clueTick: 0, features: NO_FEATURES, motion: 'off', restarting: false,
   setSettings: changes => set(state => {
     const settings = { ...state.settings, ...changes }
     try { localStorage.setItem('rattle-preferences', JSON.stringify(settings)) } catch { /* private browsing */ }

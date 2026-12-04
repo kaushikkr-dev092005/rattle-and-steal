@@ -11,18 +11,21 @@ import { useWorkshop } from '../store/workshop.ts'
 import { Ornament } from './Overlays.tsx'
 
 const Stage = lazy(() => import('../scenes/Stage.tsx'))
+const QrCode = lazy(() => import('./QrCode.tsx'))
 const wraps = ['Cranberry', 'Evergreen', 'Gingerbread', 'Winter ivory', 'Mulled wine']
 const colors = ['#b6515a', '#60967c', '#c79966', '#dbc99d', '#a76a83']
 const emblems = [Gift, Bot, Bell, Snowflake]
 
 function Timer({ deadline }: { deadline: number }) {
   const [seconds, set] = useState(0)
+  const frozen = useWorkshop(s => s.restarting)
   useEffect(() => {
+    if (frozen) return // the server froze every table clock for the restart, so the last value stays on screen
     const tick = () => set(Math.max(0, Math.ceil((deadline - serverNow()) / 1000)))
     tick()
     const timer = window.setInterval(tick, 180)
     return () => clearInterval(timer)
-  }, [deadline])
+  }, [deadline, frozen])
   return <span className={'timer ' + (seconds <= 5 ? 'urgent' : '')}><Clock3 size={15}/>{seconds.toString().padStart(2, '0')}s</span>
 }
 // Visual stand-in for the rattle: one bar per impact, sized by its strength. Shown when sound is off or the visual-cue setting is on.
@@ -62,6 +65,7 @@ function BattleControls({ room, you, online }: { room: RoomView; you: string; on
     let frame = 0
     let eased = 0
     const tick = () => {
+      if (useWorkshop.getState().restarting) { frame = requestAnimationFrame(tick); return }
       const elapsed = Math.max(0, serverNow() - battle.start)
       const beat = Math.min(battle.targets.length - 1, Math.floor(elapsed / BEAT_MS))
       const phase = Math.min(1, (elapsed - beat * BEAT_MS) / BEAT_MS)
@@ -134,6 +138,7 @@ function Lobby({ room, you, leave }: { room: RoomView; you: string; leave: () =>
   const host = you === room.host
   const online = useWorkshop(s => s.status === 'online')
   const themed = useWorkshop(s => s.features.themePacks)
+  const showQr = useWorkshop(s => s.features.qr)
   const invitation = new URL(location.pathname, location.origin)
   invitation.searchParams.set('table', room.code)
   async function copy() {
@@ -149,6 +154,7 @@ function Lobby({ room, you, leave }: { room: RoomView; you: string; leave: () =>
       <p>{privateRoom ? 'Share your invitation. Bots will take the empty seats when the host starts.' : 'The table opens when it fills. Bots will take any remaining seats when the clock runs down.'}</p>
       {privateRoom && <div className="invitation"><div className="room-code" aria-label="Room code">{room.code}</div><input className="invite-link" aria-label="Invitation link" value={invitation.href} readOnly onFocus={e => e.currentTarget.select()}/><button className="action secondary" onClick={() => void copy()}>{copied ? <><Check size={16}/> Copied</> : 'Copy invitation'}</button></div>}
       {!privateRoom && room.deadline > 0 && <Timer deadline={room.deadline}/>}
+      {privateRoom && showQr && <figure className="qr-figure"><Suspense fallback={<div className="qr-code qr-loading"/>}><QrCode value={invitation.href} label={'QR code that opens table ' + room.code}/></Suspense><figcaption>Scan to join from a phone</figcaption></figure>}
       {privateRoom && (themed || room.theme) && <ThemeBox room={room} host={host}/>}
       <div className="lobby-seats">{emblems.map((_, i) => room.players[i] ? <PlayerSeat key={i} player={room.players[i]} you={room.players[i].id === you} active={false}/> : <div className="empty-seat" key={i}><UserRound size={18}/> Open seat</div>)}</div>
       {privateRoom && host && <button className="action primary wide" disabled={!online} onClick={() => { audio.play('tap'); connection.send({ type: 'PLAYER_READY' }) }}>Start table <ArrowRight size={17}/></button>}

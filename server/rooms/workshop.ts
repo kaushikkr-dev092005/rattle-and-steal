@@ -3,7 +3,7 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks'
 import { MAX_MESSAGE, VERSION, type ClientMessage, type Metrics, type Mode, type Payload } from '../../shared/protocol.ts'
 import { ClientSchema } from '../../shared/client-schema.ts'
 import { readFeatures, type Features } from '../../shared/features.ts'
-import { applyMove, advance, createMatch, nextWake, publicPlayers, snapshot, startMatch, type Context, type Match } from '../game/match.ts'
+import { applyMove, advance, createMatch, nextWake, publicPlayers, shiftMatch, snapshot, startMatch, type Context, type Match } from '../game/match.ts'
 import { AiService, BANTER_VARIANTS } from '../ai/service.ts'
 import { cleanTheme } from '../ai/sanitize.ts'
 import { derivedStream } from '../game/catalog.ts'
@@ -22,7 +22,7 @@ const destinations = ['Frostpine', 'Candlewick', 'Mistletoe Hollow', 'Snowberry 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 
 type Seat = Checkpoint['seats'][string]
-type Room = { match: Match; seats: Checkpoint['seats']; links: Map<string, Link>; timer?: ReturnType<typeof setTimeout>; expires: number; dormant?: boolean; packing?: Promise<void>; starting?: boolean; lastTheme?: number }
+type Room = { match: Match; seats: Checkpoint['seats']; links: Map<string, Link>; timer?: ReturnType<typeof setTimeout>; expires: number; dormant?: boolean; frozenAt?: number; packing?: Promise<void>; starting?: boolean; lastTheme?: number }
 export interface Transport { send(data: string): void; close(code: number, reason: string): void; readonly bufferedAmount?: number }
 type Link = {
   socket: Transport; address: string; locality: string; seq: number; last: number; count: number; lastShake: number;
@@ -78,6 +78,10 @@ export class Workshop {
     clearTimeout(timeout)
     for (const row of rows) this.restore(row)
     this.ready = true
+    this.startMaintenance()
+  }
+  private startMaintenance() {
+    clearInterval(this.maintenance)
     this.maintenance = setInterval(() => this.sweep(), 10_000)
     this.maintenance.unref()
   }
@@ -277,7 +281,17 @@ export class Workshop {
     this.reconnects++
     this.commit(room)
   }
+  // A table restored after a restart resumes where it stopped: the time it spent frozen is added to every deadline.
+  private thaw(room: Room) {
+    const { frozenAt } = room
+    room.frozenAt = undefined
+    if (!frozenAt || !this.features.resilience) return
+    const shift = Math.min(TTL, Math.max(0, Date.now() - frozenAt))
+    shiftMatch(room.match, shift)
+    room.expires += shift
+  }
   private bind(link: Link, room: Room, seat: Seat, token: string) {
+    if (room.dormant) this.thaw(room)
     room.dormant = false
     link.room = room
     link.seat = seat
@@ -301,7 +315,7 @@ export class Workshop {
     const now = Date.now()
     for (const [player, link] of room.links) this.send(link, { type: 'ROOM_STATE', room: snapshot(room.match, player, now) })
   }
-  private row(room: Room): Checkpoint { return { schema: 1, match: room.match, seats: room.seats, expires: room.expires } }
+  private row(room: Room): Checkpoint { return { schema: 1, match: room.match, seats: room.seats, expires: room.expires, ...(room.frozenAt && { frozenAt: room.frozenAt }) } }
   private commit(room: Room) {
     room.expires = Date.now() + (room.match.phase === 'results' ? 4 * 60_000 : TTL)
     this.checkpoints.save(this.row(room))
@@ -378,14 +392,36 @@ export class Workshop {
       namedMetrics: { rooms: m.rooms, battles: m.battles, connected_websockets: m.sockets, pending_writes: m.pending, battle_target_hz: 1000 / TICK_MS, heap_mb: m.heapMb },
     }
   }
+  // Demo only: runs the real shutdown path (freeze, checkpoint, notify, close with 1012) without exiting the process,
+  // then brings the workshop back with every table dormant, exactly as a freshly started process would find them.
+  async gracefulRestart(holdMs = 0) {
+    const tables = this.rooms.size
+    await this.shutdown()
+    for (const link of [...this.links]) this.links.delete(link)
+    for (const room of this.rooms.values()) {
+      room.links.clear()
+      room.dormant = true
+      for (const player of room.match.players) if (!player.personality) player.connected = false
+    }
+    if (holdMs > 0) await new Promise(resolve => setTimeout(resolve, Math.min(15_000, holdMs)))
+    this.draining = false
+    this.eventLoop.enable()
+    this.ready = true
+    this.startMaintenance()
+    return { tables, heldMs: Math.min(15_000, Math.max(0, holdMs)) }
+  }
   async shutdown() {
     this.ready = false
     this.draining = true
     clearInterval(this.maintenance)
     this.eventLoop.disable()
+    const frozenAt = Date.now()
     for (const room of this.rooms.values()) {
       clearTimeout(room.timer)
-      if (!room.dormant) this.checkpoints.save(this.row(room))
+      if (!room.dormant) {
+        if (this.features.resilience) room.frozenAt = frozenAt
+        this.checkpoints.save(this.row(room))
+      }
     }
     for (const link of this.links) this.send(link, { type: 'SERVER_RESTARTING' })
     const draining = this.checkpoints.drain()

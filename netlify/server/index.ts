@@ -2,7 +2,7 @@ import { getWebSockets, upgradeWebSocket, onHealthCheck, onShutdown, onStart } f
 import type { Context } from '@netlify/server'
 import { SOCKET_PATH } from '../../shared/protocol.ts'
 import { Workshop } from '../../server/rooms/workshop.ts'
-import { cleanName, sameOrigin } from '../../server/security/admission.ts'
+import { cleanName, demoAuthorized, sameOrigin } from '../../server/security/admission.ts'
 
 const workshop = new Workshop()
 const noStore = { 'cache-control': 'no-store' }
@@ -20,6 +20,12 @@ export default async function handler(request: Request, context: Context) {
   const url = new URL(request.url)
   if (request.method === 'GET' && url.pathname === '/api/health') {
     return Response.json({ ready: workshop.ready, ...workshop.metrics(), ai: workshop.ai.status() }, { headers: noStore, status: workshop.ready ? 200 : 503 })
+  }
+  // Demo only. The Server receives /api/* only, so the route lives under /api. It answers 404 unless DEMO_MODE=1 and the secret matches.
+  if (url.pathname === '/api/__demo/graceful-restart') {
+    if (request.method !== 'POST' || !demoAuthorized(process.env, request.headers.get('x-demo-secret'))) return new Response('Not found', { status: 404 })
+    const hold = Math.min(15_000, Math.max(0, Number(url.searchParams.get('hold')) || 0))
+    return Response.json({ restarted: true, ...await workshop.gracefulRestart(hold) }, { headers: noStore })
   }
   if (url.pathname === SOCKET_PATH && request.headers.get('upgrade')?.toLowerCase() === 'websocket') {
     if (!sameOrigin(request, context.site?.url)) return new Response('Origin denied', { status: 403 })

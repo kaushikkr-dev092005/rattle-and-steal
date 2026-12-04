@@ -116,6 +116,7 @@ test('two browser clients share a private table and reconnect to the same seat',
     await page.getByRole('button', { name: 'Create Private Table', exact: true }).click()
     await page.getByRole('button', { name: 'Create a table', exact: true }).click()
     const link = await page.getByRole('textbox', { name: 'Invitation link' }).inputValue()
+    await expect(page.getByRole('img', { name: /QR code that opens table/ })).toBeVisible()
     await guest.goto(link)
     await guest.getByRole('button', { name: 'Join table' }).click()
     await expect.poll(() => hostGame.room?.players.length).toBe(2)
@@ -190,6 +191,40 @@ test('a phone shake after an explicit tap reaches the server and plays back with
     expect(await page.evaluate(() => (window as unknown as { vibrations: number[][] }).vibrations.length)).toBeGreaterThan(0)
     expect(game.errors).toEqual([])
   } finally { await mobile.close() }
+})
+test('a server restart shows the elves banner, keeps the table clock frozen and resumes the same seat', async ({ page }) => {
+  const secret = process.env.DEMO_SECRET
+  test.skip(!secret, 'Start the dev server with DEMO_MODE=1 and DEMO_SECRET=<16+ chars>, and export the same DEMO_SECRET, to run this test.')
+  const frames: Array<{ type: string; room?: RoomView; at: number }> = []
+  page.on('websocket', ws => {
+    if (!ws.url().endsWith('/api/socket')) return
+    ws.on('framereceived', ({ payload }) => {
+      const message = JSON.parse(payload.toString()) as ServerMessage
+      if (['ROOM_STATE', 'SESSION', 'SERVER_RESTARTING'].includes(message.type)) frames.push({ type: message.type, room: message.type === 'ROOM_STATE' ? message.room : undefined, at: Date.now() })
+    })
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: /Quick Table/ }).click()
+  await expect(page.locator('.workshop-canvas canvas')).toBeVisible({ timeout: 15_000 })
+  await expect(page.locator('.timer')).toBeVisible()
+  const restart = page.request.post('/api/__demo/graceful-restart?hold=3000', { headers: { 'x-demo-secret': secret! } })
+  const banner = page.getByRole('status').filter({ hasText: "Santa's elves are swapping the server" })
+  await expect(banner).toBeVisible({ timeout: 8000 })
+  const frozen = await page.locator('.timer').innerText()
+  await page.waitForTimeout(1600)
+  expect(await page.locator('.timer').innerText(), 'the visible clock holds still while the server is away').toBe(frozen)
+  expect((await restart).status()).toBe(200)
+  await expect(banner).toBeHidden({ timeout: 20_000 })
+  await expect.poll(() => frames.filter(f => f.type === 'SESSION').length).toBe(2)
+  const stop = frames.findIndex(f => f.type === 'SERVER_RESTARTING')
+  const last = frames.slice(0, stop).findLast(f => f.type === 'ROOM_STATE')!
+  const resumed = frames.slice(stop).find(f => f.type === 'ROOM_STATE')!
+  expect(resumed.room!.step).toBe(last.room!.step)
+  const remainingBefore = last.room!.deadline - frames[stop].at
+  const remainingAfter = resumed.room!.deadline - resumed.room!.at
+  expect(Math.abs(remainingAfter - remainingBefore), 'the 3 second outage did not consume the turn clock').toBeLessThan(900)
+  await expect.poll(async () => frames.at(-1)!.room!.step, { timeout: 30_000 }).toBeGreaterThanOrEqual(resumed.room!.step) // and the game keeps going
+  await expect(page.getByRole('region', { name: '3D tabletop' })).toBeVisible()
 })
 test('?debug=1 shows a clock-sync estimate built from at least eight samples', async ({ page }) => {
   await page.goto('/?debug=1')

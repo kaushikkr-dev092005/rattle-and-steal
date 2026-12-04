@@ -92,6 +92,19 @@ export function treasureOf(match: Pick<Match, 'pack'> | undefined, content: numb
   if (spec) treasure.name = spec.name
   return treasure
 }
+// Moves every absolute deadline forward by the time a table spent frozen during a restart, so timers resume where they stopped.
+export function shiftMatch(match: Match, ms: number) {
+  if (!(ms > 0)) return
+  if (match.deadline > 0) match.deadline += ms
+  if (match.botAt > 0) match.botAt += ms
+  if (match.reveal) { match.reveal.at += ms; match.reveal.until += ms }
+  const battle = match.battle
+  if (!battle) return
+  battle.start += ms
+  battle.end += ms
+  for (const times of Object.values(battle.botTimes)) for (let i = 0; i < times.length; i++) if (times[i] >= 0) times[i] += ms
+  if (battle.last) for (const id of Object.keys(battle.last)) battle.last[id] += ms
+}
 export function giftView(gift: Gift, match?: Match): GiftView {
   const { id, style, slot, owner, contests } = gift
   return { id, style, slot, contests, ...(owner ? { owner, treasure: treasureOf(match, gift.content) } : {}) }

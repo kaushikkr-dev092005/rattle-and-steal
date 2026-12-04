@@ -57,7 +57,7 @@ class Connection {
     this.retries = 0
     this.lastBattle = undefined
     storeSession()
-    update({ status: 'idle', room: undefined, session: undefined, error: undefined, clue: undefined })
+    update({ status: 'idle', room: undefined, session: undefined, error: undefined, clue: undefined, restarting: false })
   }
   private close() {
     clearInterval(this.heartbeat)
@@ -83,19 +83,24 @@ class Connection {
       this.lastReply = Date.now()
       this.receive(message)
     }
-    socket.onclose = () => this.lost(socket)
+    socket.onclose = event => this.lost(socket, event.code)
     socket.onerror = () => this.lost(socket)
   }
-  private lost(socket: WebSocket) {
+  // Close code 1012 means the server is being replaced. The seat is checkpointed, so keep trying for about a minute with
+  // exponential backoff and up to 40% jitter, resume with the stored seat token and keep the last view on screen.
+  private lost(socket: WebSocket, code?: number) {
     if (this.socket !== socket) return
     this.close()
     if (!this.wanted && !state().session) return
-    if (this.retries === 5) {
-      update({ status: 'offline', error: 'The workshop could not be reached. Try connecting again.' })
+    if (code === 1012 && state().features.resilience) update({ restarting: true })
+    const patient = state().restarting
+    if (this.retries >= (patient ? 16 : 5)) {
+      update({ status: 'offline', restarting: false, error: 'The workshop could not be reached. Try connecting again.' })
       return
     }
     update({ status: 'retrying' })
-    this.retryTimer = window.setTimeout(() => this.connect(), Math.min(6500, 600 * 2 ** this.retries++) + Math.random() * 180)
+    const base = Math.min(patient ? 4000 : 6500, 600 * 2 ** Math.min(this.retries++, 10))
+    this.retryTimer = window.setTimeout(() => this.connect(), base * (1 + Math.random() * .4))
   }
   // NTP-style ping-pong: a burst of pings on connect and every 30 seconds. The lowest-RTT samples decide offset, rtt and jitter.
   private startSync() {
@@ -150,7 +155,7 @@ class Connection {
         storeSession(session)
         this.retries = 0
         clearTimeout(this.timeout)
-        update({ session, status: 'online', error: undefined })
+        update({ session, status: 'online', error: undefined, restarting: false })
         break
       }
       case 'PONG': {
@@ -190,7 +195,7 @@ class Connection {
           update({ error: message.message, status: 'offline' })
         } else update({ error: message.message })
         break
-      case 'SERVER_RESTARTING': update({ status: 'retrying' }); break
+      case 'SERVER_RESTARTING': update({ status: 'retrying', restarting: state().features.resilience }); break
     }
   }
 }
