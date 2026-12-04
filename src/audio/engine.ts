@@ -1,5 +1,6 @@
 import type { SoundCue } from '../../shared/protocol.ts'
 import { useWorkshop } from '../store/workshop.ts'
+import { planRattle, type RattlePlan } from './rattle.ts'
 
 class WorkshopAudio {
   private audio?: AudioContext
@@ -50,7 +51,7 @@ class WorkshopAudio {
   }
   private keep(source: AudioScheduledSourceNode) {
     this.voices.add(source)
-    if (this.voices.size > 38) {
+    if (this.voices.size > 64) {
       const oldest = this.voices.values().next().value
       try { oldest?.stop() } catch { /* already released */ }
       if (oldest) this.voices.delete(oldest)
@@ -89,12 +90,25 @@ class WorkshopAudio {
     source.addEventListener('ended', () => { filter.disconnect(); envelope.disconnect() }, { once: true })
     source.start(start, Math.random() * 2, duration + .015)
   }
+  // Plays a planned modal-synthesis rattle: every impact is a sum of damped sinusoids plus a short filtered noise burst.
+  private rattle(plan: RattlePlan, target: AudioNode) {
+    const start = this.audio!.currentTime + .012
+    for (const impact of plan.impacts) {
+      for (const mode of impact.modes) this.note(mode.hz, start + impact.at, Math.max(.04, mode.decay), mode.gain, target)
+      if (impact.noise) this.burst(start + impact.at, Math.max(.03, impact.noise.decay), impact.noise.hz, impact.noise.gain, target)
+    }
+  }
   cue(cue: SoundCue) {
     const a = this.audio
     if (!a || a.state !== 'running' || !this.sfx) return
     const stereo = a.createStereoPanner()
     stereo.pan.value = Math.max(-.8, Math.min(.8, cue.pan))
     stereo.connect(this.sfx)
+    if (cue.acoustic && useWorkshop.getState().features.acoustics) {
+      this.rattle(planRattle(cue.acoustic, cue.intensity ?? .6), stereo)
+      window.setTimeout(() => stereo.disconnect(), 2600)
+      return
+    }
     for (const hit of cue.hits) {
       const start = a.currentTime + .012 + hit.delay
       this.burst(start, hit.tail * .78, hit.lowpass, hit.gain * .43 * (1 - hit.tone * .58), stereo, hit.sweep)

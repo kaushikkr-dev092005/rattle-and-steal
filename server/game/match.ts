@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto'
 import { MAX_INSPECTIONS, ROUNDS, type ClientMessage, type GameEvent, type GiftView, type Mode, type Phase, type PlayerView, type RoomView, type SoundCue } from '../../shared/protocol.ts'
 import { createBattle, publicBattle, pull, strength, updateTension, TICK_MS, type Battle } from '../battles/timing.ts'
 import { botPullTimes, chooseBotAction, personalities, reactions, type Personality } from '../bots/strategy.ts'
-import { catalog, soundCue } from './catalog.ts'
+import { acousticSignature, catalog, soundCue } from './catalog.ts'
 
 export type Player = { id: string; name: string; personality?: Personality; connected: boolean; steals: number }
 export type Gift = { id: string; style: number; slot: number; content: number; owner?: string; contests: number }
@@ -169,6 +169,7 @@ export function applyMove(match: Match, id: string, move: Move, now: number, lat
   if (!inspected) match.inspected.push(gift.id)
   if (move.type === 'SHAKE_GIFT') {
     const cue = soundCue(gift.content, gift.id, move.intensity, move.pan, () => random(match))
+    cue.acoustic = acousticSignature(match.seed, gift.id, move.seq ?? 0, catalog[gift.content].acoustics)
     match.heard[gift.id] = cue.clue
     return { cue, changed: !inspected }
   }

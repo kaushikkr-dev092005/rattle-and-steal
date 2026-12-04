@@ -305,3 +305,8 @@ kbd { font: 650 10px 'DM Sans Variable', sans-serif; border: 1px solid #6e491c75
 @media (max-width: 360px) { .toolbar .connection { display: none }.table-footer button:last-child { margin-left: 0 }.menu-footer .text-button { gap: 4px } }
 :root[data-motion="reduced"] *, :root[data-motion="reduced"] *::before, :root[data-motion="reduced"] *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
 :root[data-motion="reduced"] .motes { display: none }
+
+.shake-meter { display: inline-flex; align-items: flex-end; gap: 2px; height: 18px; margin-left: 9px }
+.shake-meter i { display: block; width: 3px; min-height: 3px; border-radius: 1px; background: currentColor; transform-origin: bottom; animation: meter-hit .5s ease-out both }
+@keyframes meter-hit { from { transform: scaleY(.15); opacity: .4 } to { transform: scaleY(1); opacity: .95 } }
+.phone-shake-state { display: inline-flex; align-items: center; gap: 6px; color: #d2b992; font-size: 12px }

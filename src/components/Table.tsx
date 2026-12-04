@@ -1,8 +1,10 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, AudioLines, Bell, Bot, Check, CircleHelp, Clock3, Crown, Gift, Hand, LockKeyhole, Radio, Snowflake, Sparkles, Swords, Tag, Trophy, UserRound, Volume2 } from 'lucide-react'
-import { BEAT_MS, MAX_INSPECTIONS, TARGET_WIDTH, type GiftView, type PlayerView, type RoomView } from '../../shared/protocol.ts'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowLeft, ArrowRight, AudioLines, Bell, Bot, Check, CircleHelp, Clock3, Crown, Gift, Hand, LockKeyhole, Radio, Smartphone, Snowflake, Sparkles, Swords, Tag, Trophy, UserRound, Volume2 } from 'lucide-react'
+import { BEAT_MS, MAX_INSPECTIONS, TARGET_WIDTH, type GiftView, type PlayerView, type RoomView, type SoundCue } from '../../shared/protocol.ts'
 import { audio } from '../audio/engine.ts'
-import { useShaking } from '../game/interactions.ts'
+import { motion, sendShake, useShaking } from '../game/interactions.ts'
+import { enablePhoneShake, motionSupported, touchDevice, usePhoneShake } from '../game/phoneShake.ts'
+import { planRattle } from '../audio/rattle.ts'
 import { connection, live, serverNow } from '../network/connection.ts'
 import { useWorkshop } from '../store/workshop.ts'
 import { Ornament } from './Overlays.tsx'
@@ -21,6 +23,12 @@ function Timer({ deadline }: { deadline: number }) {
     return () => clearInterval(timer)
   }, [deadline])
   return <span className={'timer ' + (seconds <= 5 ? 'urgent' : '')}><Clock3 size={15}/>{seconds.toString().padStart(2, '0')}s</span>
+}
+// Visual stand-in for the rattle: one bar per impact, sized by its strength. Shown when sound is off or the visual-cue setting is on.
+function ShakeMeter({ cue }: { cue: SoundCue }) {
+  const impacts = useMemo(() => cue.acoustic ? planRattle(cue.acoustic, cue.intensity ?? .6).impacts : [], [cue])
+  if (!impacts.length) return null
+  return <span className="shake-meter" aria-hidden="true">{impacts.map((impact, i) => <i key={i} style={{ height: (14 + impact.gain * 86) + '%', animationDelay: impact.at + 's' }}/>)}</span>
 }
 function PlayerSeat({ player, you, active }: { player: PlayerView; you: boolean; active: boolean }) {
   const Emblem = emblems[player.seat]
@@ -143,6 +151,9 @@ export function Table({ room, you, destination, leave, again, open }: { room: Ro
   const settings = useWorkshop(s => s.settings)
   const canAct = ['turn', 'replacement'].includes(room.phase) && room.actor === you && status === 'online'
   const { shake, start, canShake } = useShaking(room, canAct, select)
+  const features = useWorkshop(s => s.features)
+  const phone = useWorkshop(s => s.motion)
+  const phoneCapable = features.phoneShake && motionSupported() && touchDevice()
   const active = room.gifts.find(g => g.id === selected)
   const actor = room.players.find(p => p.id === room.actor)
   const yourSeat = room.players.find(p => p.id === you)
@@ -152,6 +163,15 @@ export function Table({ room, you, destination, leave, again, open }: { room: Ro
   const canSteal = room.phase === 'turn' && canAct && active?.owner && active.owner !== you && active.contests < 2
   const heading = room.phase === 'round-end' ? 'Round one complete' : room.phase === 'replacement' ? (canAct ? 'Choose a replacement' : actor?.name + ' needs a replacement') : canAct ? 'Your turn' : actor?.name + '’s turn'
   const turnActive = ['turn', 'replacement', 'round-end'].includes(room.phase)
+  usePhoneShake(intensity => {
+    if (!canAct || !features.phoneShake) return
+    const target = active && !active.owner ? active : room.gifts.find(g => g.id === room.inspected.at(-1))
+    if (!target || !canShake(target)) return
+    motion.x = motion.y = motion.rx = motion.ry = motion.oomph = 0
+    motion.pulse = performance.now()
+    motion.gift = target.id
+    sendShake(room.step, target.id, intensity, (target.slot - 2) * .25)
+  })
   useEffect(() => { select('') }, [room.round, room.phase])
   useEffect(() => {
     if (!error || status !== 'online') return
@@ -172,7 +192,7 @@ export function Table({ room, you, destination, leave, again, open }: { room: Ro
         {room.phase === 'battle' && room.battle && <BattleControls key={room.step} room={room} you={you} online={status === 'online'}/>}
         {room.phase === 'reveal' && opening && openPlayer && <Reveal gift={opening} who={openPlayer.id === you ? 'You' : openPlayer.name}/>}
       </div>
-      {(settings.visual || settings.muted || settings.effects === 0) && clue && clue.gift === selected && <div className="visual-clue" key={clueTick} role="status"><AudioLines size={18}/> {clue.clue}</div>}
+      {(settings.visual || settings.muted || settings.effects === 0) && clue && clue.gift === selected && <div className="visual-clue" key={clueTick} role="status"><AudioLines size={18}/> {clue.clue}<ShakeMeter cue={clue}/></div>}
     </section>
     <section className="table-console" aria-label="Table controls">
       <div className="table-actions">
@@ -191,6 +211,9 @@ export function Table({ room, you, destination, leave, again, open }: { room: Ro
     <footer className="table-footer">
       <button className="text-button" onClick={() => setConfirmLeave(!confirmLeave)}><ArrowLeft size={15}/> {confirmLeave ? 'Stay at table' : 'Workshop'}</button>
       {confirmLeave && <button className="text-button leave-now" onClick={leave}>Leave table</button>}
+      {phoneCapable && phone !== 'on' && <button className="text-button" onClick={() => void enablePhoneShake()}><Smartphone size={15}/> Enable phone shake</button>}
+      {phoneCapable && phone === 'on' && <span className="phone-shake-state" role="status"><Smartphone size={14}/> Phone shake on</span>}
+      {phoneCapable && (phone === 'denied' || phone === 'unsupported') && <span className="phone-shake-state" role="status">{phone === 'denied' ? 'Motion access was declined.' : 'No motion sensor found.'}</span>}
       <button className="text-button" onClick={() => open('help')}><CircleHelp size={15}/> Rules</button><button className="text-button" onClick={() => open('inspector')}><Radio size={15}/> Behind the Workshop</button>
     </footer>
     {error && status === 'online' && <div className="toast" role="alert">{error}</div>}

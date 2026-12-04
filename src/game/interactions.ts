@@ -4,6 +4,11 @@ import { MAX_INSPECTIONS } from '../../shared/protocol.ts'
 import { live, connection } from '../network/connection.ts'
 import { audio } from '../audio/engine.ts'
 
+let shakeSeq = 0
+// Every shake source (pointer drag, the Shake button and phone motion) goes through this one intent path.
+export function sendShake(step: number, gift: string, intensity: number, pan: number) {
+  connection.send({ type: 'SHAKE_GIFT', step, gift, intensity: Math.round(Math.max(0, Math.min(1, intensity)) * 100) / 100, pan: Math.max(-1, Math.min(1, pan)), seq: shakeSeq++ })
+}
 export const motion = { gift: '', x: 0, y: 0, rx: 0, ry: 0, oomph: 0, inertia: .5, pulse: 0 }
 export function useShaking(room: RoomView, canAct: boolean, select: (id: string) => void) {
   const held = useRef<{ id: string; pointer: number; startX: number; startY: number; x: number; y: number; last: number; vx: number; vy: number; cue: number; step: number } | undefined>(undefined)
@@ -17,7 +22,7 @@ export function useShaking(room: RoomView, canAct: boolean, select: (id: string)
     motion.x = motion.y = motion.rx = motion.ry = motion.oomph = 0
     motion.pulse = performance.now()
     motion.gift = gift.id
-    connection.send({ type: 'SHAKE_GIFT', step: room.step, gift: gift.id, intensity: .66, pan: (gift.slot - 2) * .25 })
+    sendShake(room.step, gift.id, .66, (gift.slot - 2) * .25)
   }
   function start(gift: GiftView, e: { pointerId: number; clientX: number; clientY: number; button: number }) {
     if (e.button !== 0) return
@@ -60,7 +65,7 @@ export function useShaking(room: RoomView, canAct: boolean, select: (id: string)
       motion.oomph = Math.min(1, velocity * .32)
       if (time - grip.cue > 136 && (velocity > .32 || (reversed && acceleration > .26))) {
         grip.cue = time
-        connection.send({ type: 'SHAKE_GIFT', step: grip.step, gift: grip.id, intensity: Math.min(1, velocity * .39 + acceleration * .15), pan: Math.max(-1, Math.min(1, x)) })
+        sendShake(grip.step, grip.id, Math.min(1, velocity * .39 + acceleration * .15), x)
       }
       grip.last = time; grip.x = e.clientX; grip.y = e.clientY; grip.vx = vx; grip.vy = vy
     }

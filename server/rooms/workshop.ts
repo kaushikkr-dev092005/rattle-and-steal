@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomInt } from 'node:crypto'
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks'
 import { MAX_MESSAGE, VERSION, type ClientMessage, type Metrics, type Mode, type Payload } from '../../shared/protocol.ts'
 import { ClientSchema } from '../../shared/client-schema.ts'
+import { readFeatures, type Features } from '../../shared/features.ts'
 import { applyMove, advance, createMatch, nextWake, publicPlayers, snapshot, startMatch, type Match } from '../game/match.ts'
 import { TICK_MS } from '../battles/timing.ts'
 import { Checkpoints, type Checkpoint } from '../persistence/checkpoints.ts'
@@ -39,9 +40,11 @@ export class Workshop {
   private maintenance?: ReturnType<typeof setInterval>
   readonly checkpoints: Checkpoints
   readonly capacity: number
-  constructor(checkpoints = new Checkpoints(), capacity = ROOM_CAPACITY) {
+  readonly features: Features
+  constructor(checkpoints = new Checkpoints(), capacity = ROOM_CAPACITY, features: Features = readFeatures(process.env)) {
     this.checkpoints = checkpoints
     this.capacity = capacity
+    this.features = features
   }
   async start() {
     this.eventLoop.enable()
@@ -60,7 +63,7 @@ export class Workshop {
   attach(socket: Transport, address: string, locality: string) {
     const link: Link = { socket, address, locality, seq: 0, last: Date.now(), count: 0, lastShake: 0, rtt: 0 }
     this.links.add(link)
-    return { open: () => { this.send(link, { type: 'READY' }); this.clock(link) }, message: (raw: unknown) => this.receive(link, raw), close: () => this.detach(link) }
+    return { open: () => { this.send(link, { type: 'READY', features: this.features }); this.clock(link) }, message: (raw: unknown) => this.receive(link, raw), close: () => this.detach(link) }
   }
   private send(link: Link, payload: Payload) {
     if ((link.socket.bufferedAmount ?? 0) > 128_000) {
@@ -130,7 +133,11 @@ export class Workshop {
     const result = applyMove(room.match, seat.player, message, now, link.rtt / 2)
     if (message.type === 'SHAKE_GIFT') link.lastShake = now
     if (result.error && message.type !== 'BATTLE_INPUT') this.error(link, result.error)
-    if (result.cue) this.send(link, { type: 'GIFT_SOUND_CUE', cue: result.cue })
+    if (result.cue) {
+      // The cue goes only to the shaking seat. Without the acoustics flag it is the legacy cue.
+      const { acoustic, ...legacy } = result.cue
+      this.send(link, { type: 'GIFT_SOUND_CUE', cue: this.features.acoustics ? { ...legacy, ...(acoustic && { acoustic }) } : legacy })
+    }
     if (result.changed) this.commit(room)
   }
   private makeRoom(mode: Mode) {

@@ -48,7 +48,9 @@ try {
   player.send({ type: 'SHAKE_GIFT', gift: gift.id, step: start.step, intensity: .7, pan: .2 })
   const { cue } = await player.wait('GIFT_SOUND_CUE')
   assert.ok(cue.hits.length > 0)
+  assert.ok(cue.acoustic && typeof cue.acoustic.material === 'string' && cue.acoustic.pieces >= 1, 'the private cue carries an acoustic signature')
   assert.ok(!rival.queue.some(msg => msg.type === 'GIFT_SOUND_CUE'))
+  assert.ok(![first, ...peers].some(client => client.queue.some(msg => msg.type === 'ROOM_STATE' && JSON.stringify(msg).includes('acoustic'))), 'room state never carries acoustics')
   const action = { type: 'SELECT_GIFT', gift: gift.id, step: start.step }
   const id = randomUUID()
   player.send(action, id)

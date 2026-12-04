@@ -30,3 +30,17 @@ The local room capacity is 80 and the process admits up to 320 sockets. Active a
 - One Server instance owns live rooms. Shared cross-instance state and rolling-deploy fencing would be needed for a larger deployment. A crash during a pending Blobs write can return clients to the previous checkpoint.
 - Persistent statistics are stored as per-match aggregate records. Their site-wide rollup, full replay playback, spectator mode and global leaderboards are outside this release.
 - Production routing, cloud Blobs and lifecycle behavior require a live authorized Netlify project. The Windows Netlify Dev restart rehearsal exercises durable checkpoints. The hosted SIGTERM hook still needs a live verification.
+
+## Feature flags
+
+Every optional feature has a flag. The server reads `FEATURE_<NAME>` environment variables (`FEATURE_ACOUSTICS`, `FEATURE_PHONE_SHAKE`, and later phases add their own) and accepts `0/false/off/no` and `1/true/on/yes`. The result is sent to browsers in `READY.features`, so a flag can be changed in the Netlify UI and a redeploy without code changes. A browser that connects to a server without `features` treats everything as off. Defaults live in `shared/features.ts`.
+
+## Phone shake and procedural rattle (phase 1)
+
+Protocol changes are additive and stay on `v: 1`. `SHAKE_GIFT` gains an optional `seq`. `GIFT_SOUND_CUE.cue` gains optional `intensity` and `acoustic: { material, massClass, hollowness, pieces, seed }`. `READY` gains optional `features`. Older clients ignore the new fields and play the legacy cue.
+
+- The server stays the only judge. It checks seat, turn, phase revision and the two-inspection limit, applies the existing 105 ms per-socket shake limit and the 34 messages per second socket limit, and rejects malformed intensities. The browser only reports how hard it shook.
+- The acoustic noise comes from a separate HMAC stream keyed by match seed and gift, never from the match draw counter. Shaking can therefore not change which gifts or turn orders a match produces.
+- The cue goes only to the shaking socket. `ROOM_STATE`, battle updates and any later public channel never contain acoustics. Tests assert this.
+- `src/game/shakeDetector.ts` is a pure detector. It uses `acceleration` when available, otherwise high-passes `accelerationIncludingGravity`, takes the peak per 120 ms window, and normalizes it to 0-1. Pointer drag and the Shake button use the same `sendShake` path.
+- `src/audio/rattle.ts` plans a rattle as a pure function of the signature, intensity and a seeded RNG (mulberry32). `engine.ts` plays the plan through the existing effects bus, so the audio sliders and mute apply. One rattle starts at most 36 voices.

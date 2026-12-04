@@ -1,3 +1,5 @@
+import type { AcousticSignature } from './acoustics.ts'
+import type { Features } from './features.ts'
 export type { ClientMessage, SendMessage } from './client-schema.ts'
 
 export const VERSION = 1
@@ -17,7 +19,7 @@ export type RoomView = {
   battle?: BattleView; reveal?: { gift: string; player: string; at: number; until: number };
   order: string[]; events: GameEvent[]; winners: string[];
 }
-export type SoundCue = { gift: string; clue: string; inertia: number; hits: Array<{ delay: number; hz: number; tail: number; tone: number; lowpass: number; gain: number; sweep: number }>; pan: number }
+export type SoundCue = { gift: string; clue: string; inertia: number; intensity?: number; acoustic?: AcousticSignature; hits: Array<{ delay: number; hz: number; tail: number; tone: number; lowpass: number; gain: number; sweep: number }>; pan: number }
 export type Metrics = { uptime: number; rooms: number; capacity: number; sockets: number; players: number; battles: number; tickHz: number; eventLoopMs: number; eventLoopUse: number; heapMb: number; pending: number; persistence: string; reconnects: number }
 export type Payload =
   | { type: 'ROOM_STATE'; room: RoomView }
@@ -26,7 +28,7 @@ export type Payload =
   | { type: 'BATTLE_STATE'; step: number; tension: number }
   | { type: 'PONG'; echo: number }
   | { type: 'CLOCK'; nonce: string }
-  | { type: 'READY' }
+  | { type: 'READY'; features?: Features }
   | { type: 'SERVER_RESTARTING' }
   | { type: 'ERROR'; message: string; expired?: boolean }
 export type ServerMessage = Payload & { v: 1; seq: number; now: number }

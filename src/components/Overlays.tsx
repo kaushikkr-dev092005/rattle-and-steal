@@ -51,6 +51,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
       {(['music', 'ambience', 'effects'] as const).map(key => <label className="setting slider" key={key}><span>{key}<small>{Math.round(s[key] * 100)}%</small></span><input aria-label={key} type="range" min="0" max="1" step=".01" value={s[key]} onChange={e => { audio.unlock(); set({ [key]: +e.target.value }) }}/></label>)}
       <label className="setting"><span>Graphics</span><select value={s.graphics} onChange={e => set({ graphics: e.target.value as Graphics })}>{['Auto', 'Low', 'Medium', 'High'].map(q => <option key={q}>{q}</option>)}</select></label>
       <label className="toggle"><input type="checkbox" checked={s.visual} onChange={e => set({ visual: e.target.checked })}/><span>Always show visual sound clues</span></label>
+      <label className="toggle"><input type="checkbox" checked={s.haptics && !s.reduced} disabled={s.reduced} onChange={e => set({ haptics: e.target.checked })}/><span>Vibrate phones when a gift rattles <small>Off while reduced motion is on.</small></span></label>
       <label className="toggle"><input type="checkbox" checked={s.reduced} onChange={e => set({ reduced: e.target.checked })}/><span>Reduce motion</span></label>
       <label className="toggle"><input type="checkbox" checked={s.location} onChange={e => set({ location: e.target.checked })}/><span>Use my approximate city or country on my private gift tag <small>Applies to the next table.</small></span></label>
     </div>

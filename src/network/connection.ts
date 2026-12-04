@@ -1,6 +1,8 @@
 import { SOCKET_PATH, VERSION, type BattleView, type SendMessage, type ServerMessage } from '../../shared/protocol.ts'
 import { useWorkshop, type Session } from '../store/workshop.ts'
 import { audio } from '../audio/engine.ts'
+import { sanitizeFeatures } from '../../shared/features.ts'
+import { vibrateForCue } from '../game/phoneShake.ts'
 
 const storageKey = 'rattle-seat-v1'
 type Join = Extract<SendMessage, { type: 'JOIN_ROOM' }>
@@ -93,7 +95,7 @@ class Connection {
     switch (message.type) {
       case 'READY': {
         live.clockOffset = message.now - Date.now()
-        update({ status: 'joining' })
+        update({ status: 'joining', features: sanitizeFeatures(message.features) })
         const seat = state().session
         if (seat) this.send({ type: 'RECONNECT', code: seat.code, token: seat.token })
         else if (this.wanted) this.send(this.wanted)
@@ -138,6 +140,7 @@ class Connection {
       case 'GIFT_SOUND_CUE':
         live.inertia = message.cue.inertia
         audio.cue(message.cue)
+        vibrateForCue(message.cue)
         update({ clue: message.cue, clueTick: state().clueTick + 1 })
         break
       case 'ERROR':

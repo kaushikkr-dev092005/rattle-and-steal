@@ -158,6 +158,39 @@ test('touch layout and accessible shake stay usable on a mobile viewport', async
     expect(game.errors).toEqual([])
   } finally { await mobile.close() }
 })
+test('a phone shake after an explicit tap reaches the server and plays back with a meter and vibration', async ({ browser, baseURL }) => {
+  const mobile = await browser.newContext({ ...devices['Pixel 7'], baseURL })
+  try {
+    await mobile.addInitScript(() => {
+      // Emulate an iOS-style permission prompt and a phone that streams motion events once permitted.
+      let granted = false
+      ;(DeviceMotionEvent as unknown as { requestPermission: () => Promise<string> }).requestPermission = async () => { granted = true; return 'granted' }
+      setInterval(() => {
+        if (!granted) return
+        window.dispatchEvent(new DeviceMotionEvent('devicemotion', { acceleration: { x: 20 * Math.sin(Date.now() / 30), y: 15, z: 10 }, interval: 16 }))
+      }, 24)
+      ;(window as unknown as { vibrations: number[][] }).vibrations = []
+      navigator.vibrate = (pattern: VibratePattern) => { (window as unknown as { vibrations: number[][] }).vibrations.push([pattern].flat()); return true }
+    })
+    const page = await mobile.newPage()
+    const game = gameplay(page)
+    await page.goto('/')
+    await settings(page)
+    await page.getByRole('button', { name: /Quick Table/ }).tap()
+    await expect(page.locator('.workshop-canvas canvas')).toBeVisible({ timeout: 15_000 })
+    const enable = page.getByRole('button', { name: 'Enable phone shake' })
+    await expect(enable).toBeVisible()
+    await expect.poll(() => game.room?.actor === game.player, { timeout: 35_000 }).toBe(true)
+    await page.locator('.gift-chip').filter({ hasText: /^(Cranberry|Evergreen|Gingerbread|Winter ivory|Mulled wine)$/ }).first().tap()
+    expect(game.cue).toBe(false)
+    await enable.tap()
+    await expect(page.getByText('Phone shake on')).toBeVisible()
+    await expect.poll(() => game.cue, { timeout: 8000 }).toBe(true)
+    await expect(page.locator('.visual-clue .shake-meter i').first()).toBeVisible()
+    expect(await page.evaluate(() => (window as unknown as { vibrations: number[][] }).vibrations.length)).toBeGreaterThan(0)
+    expect(game.errors).toEqual([])
+  } finally { await mobile.close() }
+})
 test('a closed invitation produces a recoverable error', async ({ page }) => {
   await page.goto('/?table=00000')
   await page.getByRole('button', { name: 'Join table' }).click()

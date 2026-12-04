@@ -33,3 +33,7 @@ The largest individual chunk is a 719 kB uncompressed Three.js bundle loaded whe
 ## Environment
 
 Windows 11, Node 24.23.0, Netlify CLI 27.22.0, headless Chrome 158.0.8127.89, Intel Core i5-12450H, ANGLE on Intel UHD Graphics (Direct3D 11). Desktop and Pixel 7 emulation use the same laptop. Frame measurements capture browser animation callbacks over a five-second sample. Hosted deployment, sustained performance, physical phones and other browser engines remain unverified.
+
+## Phase 1 coverage (phone shake and rattle)
+
+`tests/shake.test.ts` covers: every gift has a valid `acoustics` description and materials are shared between gifts; signatures are deterministic and keep a parcel's noise fixed across shakes; noise stays bounded and only substitutes confusable materials; intensity normalization, the 10-per-second ceiling and gravity high-pass; the planner makes glass higher and longer than wood, metal bright and plush near-silent, and caps voices for hostile input; the server rate-limits shakes, rejects malformed intents, strips acoustics when `FEATURE_ACOUSTICS=0`, and never sends a cue to anyone but the shaker or acoustics inside `ROOM_STATE`. The Playwright test `a phone shake after an explicit tap...` emulates an iOS permission prompt and a stream of `devicemotion` events and asserts a private cue, the visual meter and a vibration call. Real device sensors are not covered. Verify on a physical phone after deploying.
