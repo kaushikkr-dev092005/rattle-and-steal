@@ -8,6 +8,7 @@ export const ClientSchema = z.discriminatedUnion('type', [
   z.strictObject({ ...action, type: z.literal('JOIN_ROOM'), mode: z.enum(MODES), code: code.optional(), name: z.string().max(48).optional(), location: z.boolean().optional() }),
   z.strictObject({ ...action, type: z.literal('RECONNECT'), code, token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }),
   z.strictObject({ ...action, type: z.literal('PLAYER_READY') }),
+  z.strictObject({ ...action, type: z.literal('SET_THEME'), theme: z.string().max(40) }),
   z.strictObject({ ...action, type: z.literal('LEAVE_ROOM') }),
   z.strictObject({ ...move, type: z.literal('INSPECT_GIFT') }),
   z.strictObject({ ...move, type: z.literal('SHAKE_GIFT'), intensity: z.number().min(0).max(1), pan: z.number().min(-1).max(1), seq: z.number().int().min(0).max(0xffffffff).optional() }),

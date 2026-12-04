@@ -69,3 +69,5 @@ export function acousticSignature(seed: string, gift: string, seq: number, truth
   const seedValue = Math.floor(derivedStream(seed, 'acoustic-seed:' + gift + ':' + seq)() * 4294967296)
   return { material, massClass, hollowness, pieces, seed: seedValue }
 }
+// Every written clue a shake can produce. Bots use these to bluff about what they heard.
+export const clueDescriptions = Object.values(profiles).map(profile => profile.description)

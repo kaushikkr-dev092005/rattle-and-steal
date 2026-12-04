@@ -47,3 +47,8 @@ Shaking a parcel sends a private cue to the shaker only. Besides the written clu
 Glass rings high, inharmonic and long. Metal is bright. Wood is low and short. Ceramic sits between wood and glass. Stone is dull and dense. Paper and cardboard are filtered noise. Plush is a near-silent thump. Heavier objects ring lower. A hollow body adds a low resonance. More pieces mean more impacts, and a harder shake is louder and brighter.
 
 **Phone shake.** On a phone, tap **Enable phone shake** (iOS asks for motion permission after the tap). Select a parcel, or shake right after inspecting one, and physically shake the phone. Your phone can send at most 8 shakes a second. The server still validates every shake, enforces your turn and the two-inspection limit, and decides the cue. With sound off, or with visual cues on, a small bar meter pulses in place of the sound. Phones that support vibration also buzz once per impact. Turn that off in Settings. It is off automatically while reduced motion is on.
+## Table-mates and themed gifts
+
+Bot opponents trash-talk in short lines and sometimes claim what they heard. About half of those claims are true and half are bluffs, and the server decides which. Treat them as table talk. A claim names only a kind of sound, never a parcel. Bots play exactly as before.
+
+On a private table the host can type a theme such as "90s nostalgia" before pressing Start. The workshop then renames the twelve gifts and writes new sound clues and rattles for them. Points never change: the best gift keeps the highest value, and the worst keeps its dud score. If the theme cannot be used or the model is slow, the table plays with the classic gifts.

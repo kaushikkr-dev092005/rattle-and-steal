@@ -3,9 +3,12 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks'
 import { MAX_MESSAGE, VERSION, type ClientMessage, type Metrics, type Mode, type Payload } from '../../shared/protocol.ts'
 import { ClientSchema } from '../../shared/client-schema.ts'
 import { readFeatures, type Features } from '../../shared/features.ts'
-import { applyMove, advance, createMatch, nextWake, publicPlayers, snapshot, startMatch, type Match } from '../game/match.ts'
+import { applyMove, advance, createMatch, nextWake, publicPlayers, snapshot, startMatch, type Context, type Match } from '../game/match.ts'
+import { AiService, BANTER_VARIANTS } from '../ai/service.ts'
+import { cleanTheme } from '../ai/sanitize.ts'
+import { derivedStream } from '../game/catalog.ts'
 import { TICK_MS } from '../battles/timing.ts'
-import { Checkpoints, type Checkpoint } from '../persistence/checkpoints.ts'
+import { Checkpoints, netlifyStorage, type Checkpoint } from '../persistence/checkpoints.ts'
 import { cleanName, Limit } from '../security/admission.ts'
 
 export const ROOM_CAPACITY = 80
@@ -19,7 +22,7 @@ const destinations = ['Frostpine', 'Candlewick', 'Mistletoe Hollow', 'Snowberry 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 
 type Seat = Checkpoint['seats'][string]
-type Room = { match: Match; seats: Checkpoint['seats']; links: Map<string, Link>; timer?: ReturnType<typeof setTimeout>; expires: number; dormant?: boolean }
+type Room = { match: Match; seats: Checkpoint['seats']; links: Map<string, Link>; timer?: ReturnType<typeof setTimeout>; expires: number; dormant?: boolean; packing?: Promise<void>; starting?: boolean; lastTheme?: number }
 export interface Transport { send(data: string): void; close(code: number, reason: string): void; readonly bufferedAmount?: number }
 type Link = {
   socket: Transport; address: string; locality: string; seq: number; last: number; count: number; lastShake: number;
@@ -41,10 +44,26 @@ export class Workshop {
   readonly checkpoints: Checkpoints
   readonly capacity: number
   readonly features: Features
-  constructor(checkpoints = new Checkpoints(), capacity = ROOM_CAPACITY, features: Features = readFeatures(process.env)) {
+  readonly ai: AiService
+  constructor(checkpoints = new Checkpoints(), capacity = ROOM_CAPACITY, features: Features = readFeatures(process.env), ai: AiService = new AiService({ env: process.env })) {
     this.checkpoints = checkpoints
     this.capacity = capacity
     this.features = features
+    this.ai = ai
+  }
+  // Flags as browsers see them. Themed gifts also need a usable model path, otherwise the lobby hides the theme box.
+  get advertised(): Features { return { ...this.features, themePacks: this.features.themePacks && this.ai.available } }
+  enableBlobs() {
+    this.checkpoints.enableBlobs()
+    try { this.ai.setStore(netlifyStorage()) } catch { /* AI cache is best effort */ }
+  }
+  // The words bots say. It reads its lines from the AI service (model-written or canned) and never from the match draw counter.
+  private context(room: Room): Context | undefined {
+    const { match } = room
+    if (!this.features.aiMates) return
+    const variant = match.banterId ?? '0'
+    return { banter: (event, who, extra) => who.personality
+      ? this.ai.line(variant, who.personality, event, derivedStream(match.seed, 'banter:' + match.step + ':' + event + ':' + who.id), extra?.sound) : undefined }
   }
   async start() {
     this.eventLoop.enable()
@@ -63,7 +82,7 @@ export class Workshop {
   attach(socket: Transport, address: string, locality: string) {
     const link: Link = { socket, address, locality, seq: 0, last: Date.now(), count: 0, lastShake: 0, rtt: 0 }
     this.links.add(link)
-    return { open: () => { this.send(link, { type: 'READY', features: this.features }); this.clock(link) }, message: (raw: unknown) => this.receive(link, raw), close: () => this.detach(link) }
+    return { open: () => { this.send(link, { type: 'READY', features: this.advertised }); this.clock(link) }, message: (raw: unknown) => this.receive(link, raw), close: () => this.detach(link) }
   }
   private send(link: Link, payload: Payload) {
     if ((link.socket.bufferedAmount ?? 0) > 128_000) {
@@ -123,14 +142,27 @@ export class Workshop {
     if (seat.actions.length > TOKEN_ACTIONS) seat.actions.shift()
     if (message.type === 'LEAVE_ROOM') { link.socket.close(1000, 'Left the table'); this.detach(link); return }
     if (message.type === 'PLAYER_READY') {
-      if (room.match.mode !== 'private' || room.match.players[0]?.id !== seat.player || !startMatch(room.match, now)) {
+      if (room.match.mode !== 'private' || room.match.players[0]?.id !== seat.player || room.match.phase !== 'lobby') {
         this.error(link, 'Only the host can start this table.')
         return
       }
-      this.commit(room)
+      if (room.starting) return
+      if (!room.packing) { startMatch(room.match, now); this.commit(room); return }
+      // A themed pack is still being written. Wait for it, but never longer than the model timeout.
+      room.starting = true
+      let timer: ReturnType<typeof setTimeout> | undefined
+      void Promise.race([room.packing, new Promise<void>(resolve => { timer = setTimeout(resolve, this.ai.timeoutMs) })]).finally(() => {
+        clearTimeout(timer)
+        room.starting = false
+        if (room.match.phase !== 'lobby' || this.draining || this.rooms.get(room.match.code) !== room) return
+        if (room.match.theme?.status === 'pending') room.match.theme = { ...room.match.theme, status: 'fallback' }
+        startMatch(room.match, Date.now())
+        this.commit(room)
+      })
       return
     }
-    const result = applyMove(room.match, seat.player, message, now, link.rtt / 2)
+    if (message.type === 'SET_THEME') { this.setTheme(link, room, seat, message.theme, now); return }
+    const result = applyMove(room.match, seat.player, message, now, link.rtt / 2, this.context(room))
     if (message.type === 'SHAKE_GIFT') link.lastShake = now
     if (result.error && message.type !== 'BATTLE_INPUT') this.error(link, result.error)
     if (result.cue) {
@@ -140,10 +172,42 @@ export class Workshop {
     }
     if (result.changed) this.commit(room)
   }
+  private setTheme(link: Link, room: Room, seat: Seat, raw: string, now: number) {
+    const { match } = room
+    if (!this.advertised.themePacks) { this.error(link, 'Themed gifts are not available right now.'); return }
+    if (match.mode !== 'private' || match.phase !== 'lobby' || match.players[0]?.id !== seat.player) {
+      this.error(link, 'Only the host can set a theme before the table starts.')
+      return
+    }
+    if (now - (room.lastTheme ?? 0) < 2000) { this.error(link, 'Give the workshop a moment between themes.'); return }
+    room.lastTheme = now
+    const text = cleanTheme(raw)
+    if (!text) { match.theme = undefined; match.pack = undefined; room.packing = undefined; this.commit(room); return }
+    match.theme = { text, status: 'pending' }
+    match.pack = undefined
+    this.commit(room)
+    const job: Promise<void> = this.ai.themePack(match.code, link.address, text).then(result => {
+      if (match.phase !== 'lobby' || match.theme?.text !== text || this.draining) return
+      if (result.status === 'ready') { match.pack = result.pack; match.theme = { text, status: 'ready' } }
+      else {
+        match.theme = { text, status: 'fallback' }
+        const host = room.links.get(seat.player)
+        if (host) this.error(host, result.reason)
+      }
+      this.commit(room)
+    }).catch(() => {
+      if (match.theme?.text === text) { match.theme = { text, status: 'fallback' }; this.commit(room) }
+    }).finally(() => { if (room.packing === job) room.packing = undefined })
+    room.packing = job
+  }
   private makeRoom(mode: Mode) {
     let code: string
     do { code = Array.from({ length: 5 }, () => codeChars[randomInt(codeChars.length)]).join('') } while (this.rooms.has(code))
     const room: Room = { match: createMatch(code, mode, randomBytes(24).toString('hex')), seats: {}, links: new Map(), expires: Date.now() + TTL }
+    if (this.features.aiMates) {
+      room.match.banterId = String(parseInt(room.match.seed.slice(0, 4), 16) % BANTER_VARIANTS)
+      void this.ai.prepareBanter(code, room.match.banterId).catch(() => {})
+    }
     this.rooms.set(code, room)
     return room
   }
@@ -176,6 +240,7 @@ export class Workshop {
     if (this.rooms.size >= this.capacity || row.expires <= Date.now()) return
     const room: Room = { ...row, links: new Map() }
     for (const player of room.match.players) if (!player.personality) player.connected = false
+    if (room.match.theme?.status === 'pending') room.match.theme = { ...room.match.theme, status: 'fallback' }
     this.rooms.set(room.match.code, room)
     room.dormant = true
     return room
@@ -255,7 +320,7 @@ export class Workshop {
     if (phase === 'lobby') {
       if (room.links.size) startMatch(match, now)
       else match.deadline = 0
-    } else advance(match, now)
+    } else advance(match, now, this.context(room))
     if (phase === 'battle') {
       this.tickSamples.push(now)
       if (this.tickSamples.length > 2048) this.tickSamples.shift()

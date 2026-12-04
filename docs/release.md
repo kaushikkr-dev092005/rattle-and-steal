@@ -56,3 +56,9 @@ On Windows, `netlify dev` blocks on an interactive prompt unless `CI=1` is set. 
 | 52–60 s | Open **Behind the Workshop**. Point out live WebSockets, the current room and the saved checkpoint. “The server decides who gets the gift.” |
 
 Turn order and steals vary. If recording the demo, use a live battle from the same session or a clearly labeled cut from another real match.
+
+### AI Gateway check (after the first production deploy)
+
+1. Open `https://<site>/api/health`. `ai.mode` should be `direct` and `ai.gateway.anthropicKey` should be `true`.
+2. If it says `off` with every gateway value `false`, the Server process did not receive the variables. Enable the Function fallback: add `[functions]` with `directory = "netlify/ai-function"` to `netlify.toml`, set `AI_MODE=function`, `AI_PROXY_SECRET` (32 or more random characters) and `AI_FUNCTION_URL=https://<site>/.netlify/functions/ai-complete`, then redeploy. This path has not been exercised against a real deploy.
+3. Kill switch: set `AI_ENABLED=0`. Individual features: `FEATURE_AI_MATES=0`, `FEATURE_THEME_PACKS=0`. The Free plan limit is 90 credits per minute per team, which is why all text is generated once per table and cached.

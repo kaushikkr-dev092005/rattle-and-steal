@@ -143,10 +143,10 @@ describe('feature flags', () => {
   it('reads FEATURE_* variables and defaults unknown values to the default', () => {
     expect(readFeatures({})).toEqual(DEFAULT_FEATURES)
     expect(readFeatures({ FEATURE_PHONE_SHAKE: '0' }).phoneShake).toBe(false)
-    expect(readFeatures({ FEATURE_ACOUSTICS: 'off', FEATURE_PHONE_SHAKE: 'yes' })).toEqual({ acoustics: false, phoneShake: true })
+    expect(readFeatures({ FEATURE_ACOUSTICS: 'off', FEATURE_PHONE_SHAKE: 'yes' })).toEqual({ ...DEFAULT_FEATURES, acoustics: false })
     expect(readFeatures({ FEATURE_ACOUSTICS: 'banana' }).acoustics).toBe(true)
     expect(sanitizeFeatures(undefined)).toEqual(NO_FEATURES)
-    expect(sanitizeFeatures({ acoustics: 'yes', phoneShake: true })).toEqual({ acoustics: false, phoneShake: true })
+    expect(sanitizeFeatures({ acoustics: 'yes', phoneShake: true })).toEqual({ ...NO_FEATURES, phoneShake: true })
   })
 })
 
@@ -232,7 +232,7 @@ describe('shake intent on the server', () => {
       expect(actor.cues()).toHaveLength(1)
       expect(actor.cues()[0].cue.acoustic).toBeUndefined()
       expect(actor.cues()[0].cue.hits.length).toBeGreaterThan(0)
-      expect((actor.received.find(m => m.type === 'READY') as { features?: unknown }).features).toEqual({ acoustics: false, phoneShake: true })
+      expect((actor.received.find(m => m.type === 'READY') as { features?: unknown }).features).toEqual({ ...DEFAULT_FEATURES, acoustics: false, themePacks: false })
     } finally { await service.shutdown() }
   })
 })

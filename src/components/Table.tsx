@@ -114,11 +114,25 @@ function Results({ room, you, again, leave }: { room: RoomView; you: string; aga
     </div>
   </section>
 }
+// The host can ask the workshop for a themed gift pack before the table starts. Everyone sees its state.
+function ThemeBox({ room, host }: { room: RoomView; host: boolean }) {
+  const [text, setText] = useState(room.theme?.text ?? '')
+  const online = useWorkshop(s => s.status === 'online')
+  const theme = room.theme
+  return <div className="theme-box">
+    {host && <form onSubmit={event => { event.preventDefault(); connection.send({ type: 'SET_THEME', theme: text.trim() }) }}>
+      <label htmlFor="theme-input">Gift theme <small>Optional</small></label>
+      <div><input id="theme-input" autoComplete="off" maxLength={40} placeholder="90s nostalgia" value={text} onChange={event => setText(event.target.value)}/><button className="action secondary" disabled={!online || theme?.status === 'pending'}>Set theme</button></div>
+    </form>}
+    {theme && <p className="theme-state" role="status">Theme: <strong>{theme.text}</strong> {theme.status === 'pending' ? 'The elves are wrapping the gifts…' : theme.status === 'ready' ? 'Ready.' : 'Using the classic gifts.'}</p>}
+  </div>
+}
 function Lobby({ room, you, leave }: { room: RoomView; you: string; leave: () => void }) {
   const [copied, setCopied] = useState(false)
   const privateRoom = room.mode === 'private'
   const host = you === room.host
   const online = useWorkshop(s => s.status === 'online')
+  const themed = useWorkshop(s => s.features.themePacks)
   const invitation = new URL(location.pathname, location.origin)
   invitation.searchParams.set('table', room.code)
   async function copy() {
@@ -134,6 +148,7 @@ function Lobby({ room, you, leave }: { room: RoomView; you: string; leave: () =>
       <p>{privateRoom ? 'Share your invitation. Bots will take the empty seats when the host starts.' : 'The table opens when it fills. Bots will take any remaining seats when the clock runs down.'}</p>
       {privateRoom && <div className="invitation"><div className="room-code" aria-label="Room code">{room.code}</div><input className="invite-link" aria-label="Invitation link" value={invitation.href} readOnly onFocus={e => e.currentTarget.select()}/><button className="action secondary" onClick={() => void copy()}>{copied ? <><Check size={16}/> Copied</> : 'Copy invitation'}</button></div>}
       {!privateRoom && room.deadline > 0 && <Timer deadline={room.deadline}/>}
+      {privateRoom && (themed || room.theme) && <ThemeBox room={room} host={host}/>}
       <div className="lobby-seats">{emblems.map((_, i) => room.players[i] ? <PlayerSeat key={i} player={room.players[i]} you={room.players[i].id === you} active={false}/> : <div className="empty-seat" key={i}><UserRound size={18}/> Open seat</div>)}</div>
       {privateRoom && host && <button className="action primary wide" disabled={!online} onClick={() => { audio.play('tap'); connection.send({ type: 'PLAYER_READY' }) }}>Start table <ArrowRight size={17}/></button>}
       {privateRoom && !host && <p role="status">Waiting for your host to start.</p>}
@@ -178,6 +193,7 @@ export function Table({ room, you, destination, leave, again, open }: { room: Ro
     const timer = window.setTimeout(() => useWorkshop.setState({ error: undefined }), 3700)
     return () => clearTimeout(timer)
   }, [error, status])
+  const banter = room.events.findLast(event => event.kind === 'banter' && room.at - event.at < 7000)
   if (room.phase === 'lobby') return <Lobby room={room} you={you} leave={leave}/>
   if (room.phase === 'results') return <Results room={room} you={you} again={again} leave={leave}/>
   return <main className="table-screen">
@@ -185,6 +201,7 @@ export function Table({ room, you, destination, leave, again, open }: { room: Ro
       <div className="round"><span>Round</span><strong>{room.round} <i>/</i> 2</strong></div>
       <div className="seats">{room.players.map(p => <PlayerSeat key={p.id} player={p} you={you === p.id} active={p.id === room.actor || p.id === room.battle?.defender}/>)}</div>
     </div>
+    {banter && <div className="banter" role="status" key={banter.at}>{banter.text}</div>}
     <section className="table-stage" aria-label="3D tabletop" aria-busy={status !== 'online'}>
       <Suspense fallback={<div className="stage-loading"><Gift/> Setting the table…</div>}><Stage room={room} active={selected} canAct={canAct} reduced={settings.reduced} quality={settings.graphics} destination={destination} onGrip={start} onSelect={g => select(g.id)}/></Suspense>
       <div className="stage-topline">

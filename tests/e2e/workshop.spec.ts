@@ -170,7 +170,7 @@ test('a phone shake after an explicit tap reaches the server and plays back with
         window.dispatchEvent(new DeviceMotionEvent('devicemotion', { acceleration: { x: 20 * Math.sin(Date.now() / 30), y: 15, z: 10 }, interval: 16 }))
       }, 24)
       ;(window as unknown as { vibrations: number[][] }).vibrations = []
-      navigator.vibrate = (pattern: VibratePattern) => { (window as unknown as { vibrations: number[][] }).vibrations.push([pattern].flat()); return true }
+      navigator.vibrate = ((pattern: VibratePattern) => { (window as unknown as { vibrations: number[][] }).vibrations.push([pattern].flat()); return true }) as typeof navigator.vibrate
     })
     const page = await mobile.newPage()
     const game = gameplay(page)

@@ -7,7 +7,7 @@ import { cleanName, sameOrigin } from '../../server/security/admission.ts'
 const workshop = new Workshop()
 const noStore = { 'cache-control': 'no-store' }
 onStart(async () => {
-  workshop.checkpoints.enableBlobs()
+  workshop.enableBlobs()
   await workshop.start()
 })
 onHealthCheck(() => workshop.health())
@@ -19,7 +19,7 @@ onShutdown(async ({ drained }) => {
 export default async function handler(request: Request, context: Context) {
   const url = new URL(request.url)
   if (request.method === 'GET' && url.pathname === '/api/health') {
-    return Response.json({ ready: workshop.ready, ...workshop.metrics() }, { headers: noStore, status: workshop.ready ? 200 : 503 })
+    return Response.json({ ready: workshop.ready, ...workshop.metrics(), ai: workshop.ai.status() }, { headers: noStore, status: workshop.ready ? 200 : 503 })
   }
   if (url.pathname === SOCKET_PATH && request.headers.get('upgrade')?.toLowerCase() === 'websocket') {
     if (!sameOrigin(request, context.site?.url)) return new Response('Origin denied', { status: 403 })
