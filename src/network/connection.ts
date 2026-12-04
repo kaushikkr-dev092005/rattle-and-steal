@@ -1,0 +1,154 @@
+import { SOCKET_PATH, VERSION, type BattleView, type SendMessage, type ServerMessage } from '../../shared/protocol.ts'
+import { useWorkshop, type Session } from '../store/workshop.ts'
+import { audio } from '../audio/engine.ts'
+
+const storageKey = 'rattle-seat-v1'
+type Join = Extract<SendMessage, { type: 'JOIN_ROOM' }>
+const state = useWorkshop.getState
+const update = useWorkshop.setState
+export const live = { clockOffset: 0, tension: 0, battleStep: -1, inertia: .5 }
+export function serverNow() { return Date.now() + live.clockOffset }
+function readSession(): Session | undefined {
+  try { return JSON.parse(sessionStorage.getItem(storageKey) ?? 'null') ?? undefined } catch { return undefined }
+}
+function storeSession(session?: Session) {
+  try { session ? sessionStorage.setItem(storageKey, JSON.stringify(session)) : sessionStorage.removeItem(storageKey) } catch { /* private browsing */ }
+}
+class Connection {
+  private socket?: WebSocket
+  private wanted?: Join
+  private retries = 0
+  private retryTimer?: number
+  private timeout?: number
+  private heartbeat?: number
+  private lastReply = 0
+  private sequence = 0
+  private lastBattle?: BattleView
+  restore() {
+    const session = readSession()
+    if (session) { update({ session }); this.connect() }
+  }
+  join(message: Join) {
+    audio.unlock()
+    this.leave()
+    this.wanted = message
+    this.connect()
+  }
+  retry() {
+    if (!this.wanted && !state().session) return
+    this.retries = 0
+    this.connect()
+  }
+  canRetry() { return !!this.wanted || !!state().session }
+  leave() {
+    if (this.socket?.readyState === WebSocket.OPEN && state().session) this.send({ type: 'LEAVE_ROOM' })
+    this.close()
+    this.wanted = undefined
+    this.retries = 0
+    this.lastBattle = undefined
+    storeSession()
+    update({ status: 'idle', room: undefined, session: undefined, error: undefined, clue: undefined })
+  }
+  private close() {
+    clearInterval(this.heartbeat)
+    clearTimeout(this.retryTimer)
+    clearTimeout(this.timeout)
+    const old = this.socket
+    this.socket = undefined
+    old?.close()
+  }
+  private connect() {
+    this.close()
+    this.sequence = 0
+    const socket = this.socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + SOCKET_PATH)
+    update({ status: state().room || this.retries ? 'retrying' : 'dialing', error: undefined })
+    this.timeout = window.setTimeout(() => this.lost(socket), 24_000)
+    socket.onmessage = ({ data }) => {
+      if (this.socket !== socket) return
+      let message: ServerMessage
+      try { message = JSON.parse(data) } catch { this.lost(socket); return }
+      if (message.v !== VERSION || message.seq <= this.sequence) return
+      this.sequence = message.seq
+      this.lastReply = Date.now()
+      this.receive(message)
+    }
+    socket.onclose = () => this.lost(socket)
+    socket.onerror = () => this.lost(socket)
+  }
+  private lost(socket: WebSocket) {
+    if (this.socket !== socket) return
+    this.close()
+    if (!this.wanted && !state().session) return
+    if (this.retries === 5) {
+      update({ status: 'offline', error: 'The workshop could not be reached. Try connecting again.' })
+      return
+    }
+    update({ status: 'retrying' })
+    this.retryTimer = window.setTimeout(() => this.connect(), Math.min(6500, 600 * 2 ** this.retries++) + Math.random() * 180)
+  }
+  send(message: SendMessage) {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ ...message, v: VERSION, id: crypto.randomUUID() }))
+  }
+  private receive(message: ServerMessage) {
+    switch (message.type) {
+      case 'READY': {
+        live.clockOffset = message.now - Date.now()
+        update({ status: 'joining' })
+        const seat = state().session
+        if (seat) this.send({ type: 'RECONNECT', code: seat.code, token: seat.token })
+        else if (this.wanted) this.send(this.wanted)
+        this.send({ type: 'PING', echo: Date.now() })
+        this.heartbeat = window.setInterval(() => {
+          if (Date.now() - this.lastReply > 16_000 && this.socket) this.lost(this.socket)
+          else this.send({ type: 'PING', echo: Date.now() })
+        }, 5000)
+        break
+      }
+      case 'CLOCK': this.send({ type: 'CLOCK_ACK', nonce: message.nonce }); break
+      case 'SESSION': {
+        const session = { code: message.code, player: message.player, token: message.token, destination: message.destination }
+        storeSession(session)
+        this.retries = 0
+        clearTimeout(this.timeout)
+        update({ session, status: 'online', error: undefined })
+        break
+      }
+      case 'PONG': {
+        const rtt = Date.now() - message.echo
+        live.clockOffset = message.now - Date.now() + rtt * .5
+        update({ latency: rtt })
+        break
+      }
+      case 'ROOM_STATE': {
+        const { room } = message
+        live.battleStep = room.battle ? room.step : -1
+        live.tension = room.battle?.tension ?? 0
+        if (room.battle && this.lastBattle?.start !== room.battle.start) audio.play('tension')
+        this.lastBattle = room.battle
+        const prev = state().room
+        if (room.reveal && room.reveal.at !== prev?.reveal?.at) {
+          const gift = room.gifts.find(g => g.id === room.reveal?.gift)?.treasure
+          audio.play(gift?.rarity === 'Heirloom' ? 'rare' : gift?.rarity === 'Bah humbug' ? 'dud' : 'reveal')
+        }
+        if (room.phase === 'results' && prev?.phase !== 'results') audio.play('win')
+        update({ room, ...(room.step !== prev?.step ? { clue: undefined } : {}) })
+        break
+      }
+      case 'BATTLE_STATE': if (message.step === live.battleStep) live.tension = message.tension; break
+      case 'GIFT_SOUND_CUE':
+        live.inertia = message.cue.inertia
+        audio.cue(message.cue)
+        update({ clue: message.cue, clueTick: state().clueTick + 1 })
+        break
+      case 'ERROR':
+        if (message.expired || !state().session) {
+          this.close()
+          if (message.expired) { storeSession(); update({ session: undefined, room: undefined }); this.wanted = undefined }
+          update({ error: message.message, status: 'offline' })
+        } else update({ error: message.message })
+        break
+      case 'SERVER_RESTARTING': update({ status: 'retrying' }); break
+    }
+  }
+}
+export const connection = new Connection()

@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { utimes } from 'node:fs/promises'
+import { base, WorkshopClient, pause } from './client.mjs'
+
+const clients = []
+async function connect(origin) {
+  const client = new WorkshopClient(origin)
+  clients.push(client)
+  await client.wait('READY')
+  return client
+}
+async function join(client, mode) {
+  client.send({ type: 'JOIN_ROOM', mode })
+  return client.wait('SESSION')
+}
+async function phase(client, type, from = -1) {
+  return (await client.wait('ROOM_STATE', ({ room }) => room.phase === type && room.step > from, 24000)).room
+}
+const health = async () => (await fetch(base + '/api/health')).json()
+try {
+  const denied = new WorkshopClient('https://example.invalid')
+  clients.push(denied)
+  await assert.rejects(() => denied.wait('READY'), /403/)
+  const first = await connect()
+  first.socket.send('a malformed payload')
+  await first.wait('ERROR', msg => msg.message === 'Invalid workshop message.')
+  await join(first, 'public')
+  const lobby = await phase(first, 'lobby')
+  assert.equal(lobby.players.filter(p => !p.bot && p.connected).length, 1)
+  const peers = await Promise.all([connect(), connect(), connect()])
+  await Promise.all(peers.map(client => join(client, 'public')))
+  const table = [first, ...peers]
+  const start = await phase(first, 'turn')
+  const byID = id => table.find(client => client.session.player === id)
+  assert.equal(start.players.filter(p => !p.bot && p.connected).length, 4)
+  assert.ok(table.every(p => p.session.code === first.session.code))
+  for (const client of peers) {
+    const snapshot = await phase(client, 'turn')
+    assert.deepEqual(snapshot.gifts, start.gifts)
+    assert.equal(snapshot.gifts.some(gift => 'treasure' in gift || 'content' in gift || 'owner' in gift), false)
+  }
+  const player = byID(start.actor)
+  const rival = table.find(client => client !== player)
+  const gift = start.gifts[0]
+  rival.send({ type: 'SELECT_GIFT', gift: gift.id, step: start.step })
+  await rival.wait('ERROR', msg => msg.message === 'Wait for your turn.')
+  player.send({ type: 'SHAKE_GIFT', gift: gift.id, step: start.step, intensity: .7, pan: .2 })
+  const { cue } = await player.wait('GIFT_SOUND_CUE')
+  assert.ok(cue.hits.length > 0)
+  assert.ok(!rival.queue.some(msg => msg.type === 'GIFT_SOUND_CUE'))
+  const action = { type: 'SELECT_GIFT', gift: gift.id, step: start.step }
+  const id = randomUUID()
+  player.send(action, id)
+  player.send(action, id)
+  const reveal = await phase(first, 'reveal', start.step)
+  assert.equal(reveal.gifts[0].owner, player.session.player)
+  const next = await phase(first, 'turn', reveal.step)
+  const attacker = byID(next.actor)
+  attacker.send({ type: 'REQUEST_STEAL', gift: gift.id, step: next.step })
+  const conflict = await phase(first, 'battle', next.step)
+  assert.ok(conflict.battle)
+  const copies = await Promise.all(peers.map(client => phase(client, 'battle', next.step)))
+  assert.ok(copies.every(room => JSON.stringify(room.battle) === JSON.stringify(conflict.battle)))
+  const { start: timestamp, targets } = conflict.battle
+  await Promise.all(targets.map((target, i) => pause(Math.max(0, timestamp + (i + target) * 750 - Date.now())).then(() => {
+    attacker.send({ type: 'BATTLE_INPUT', step: conflict.step })
+    attacker.send({ type: 'BATTLE_INPUT', step: conflict.step })
+  })))
+  await first.wait('BATTLE_STATE', msg => msg.step === conflict.step && msg.tension > 0)
+  const replacement = await phase(first, 'replacement', conflict.step)
+  assert.equal(replacement.actor, player.session.player)
+  assert.equal(replacement.gifts[0].owner, attacker.session.player)
+  player.send({ type: 'SELECT_GIFT', step: replacement.step, gift: replacement.gifts.find(g => !g.owner).id })
+  let lastStep = replacement.step
+  while (first.room?.phase !== 'results') {
+    const { room } = await first.wait('ROOM_STATE', msg => msg.room.step > lastStep, 24000)
+    lastStep = room.step
+    if (room.phase === 'turn') byID(room.actor).send({ type: 'SELECT_GIFT', step: room.step, gift: room.gifts.find(g => !g.owner).id })
+  }
+  const results = first.room
+  assert.equal(results.players.length, 4)
+  assert.ok(results.players.every(player => player.inventory.length === 2))
+  const fromPeers = await Promise.all(peers.map(client => phase(client, 'results')))
+  assert.ok(fromPeers.every(room => JSON.stringify(room.players) === JSON.stringify(results.players)))
+  const sizeCheck = await connect()
+  sizeCheck.socket.send('x'.repeat(2500))
+  const close = await new Promise(resolve => sizeCheck.socket.once('close', resolve))
+  assert.equal(close, 1009)
+  console.log('Four public WebSockets, duplicate and malformed messages, private cues, synchronized battle, scores and payload limit passed.')
+  table.forEach(client => client.close())
+
+  if (process.env.WORKSHOP_RESTART === '1') {
+    assert.ok(['localhost', '127.0.0.1'].includes(new URL(base).hostname), 'Restart rehearsal is local only')
+    const resident = await connect()
+    const seat = await join(resident, 'private')
+    const before = await phase(resident, 'lobby')
+    let startedAt = 0
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const info = await health()
+      if (info.pending === 0 && info.persistence === 'Saved to persistent storage') {
+        startedAt = Date.now() - info.uptime
+        break
+      }
+      if (attempt === 99) throw new Error('Persistent checkpoint was not acknowledged')
+      await pause(75)
+    }
+    const stopped = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Netlify Server entry did not reload')), 12000)
+      resident.socket.once('close', () => { clearTimeout(timer); resolve() })
+    })
+    const entry = new URL('../netlify/server/index.ts', import.meta.url)
+    await utimes(entry, new Date(), new Date())
+    await stopped
+    const status = await health()
+    assert.ok(Date.now() - status.uptime > startedAt + 100, 'Server uptime did not reset')
+    const resumed = await connect()
+    resumed.send({ type: 'RECONNECT', code: seat.code, token: seat.token })
+    assert.equal((await resumed.wait('SESSION')).player, seat.player)
+    const restored = await phase(resumed, 'lobby')
+    assert.equal(restored.code, before.code)
+    assert.deepEqual(restored.players, before.players)
+    assert.ok((await health()).reconnects >= status.reconnects + 1)
+    console.log('Netlify Dev Server restart restored the same seat from its Blobs sandbox.')
+  }
+} finally { clients.forEach(client => client.close()) }

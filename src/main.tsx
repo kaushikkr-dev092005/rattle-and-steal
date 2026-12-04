@@ -1,0 +1,102 @@
+import { createRoot } from 'react-dom/client'
+import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from 'react'
+import { ArrowRight, CircleHelp, Gift, Globe, LockKeyhole, Radio, Sparkles, Users } from 'lucide-react'
+import '@fontsource-variable/cinzel/wght.css'
+import '@fontsource-variable/cormorant-garamond/wght.css'
+import '@fontsource-variable/cormorant-garamond/wght-italic.css'
+import '@fontsource-variable/dm-sans/wght.css'
+import './styles/workshop.css'
+import type { Mode } from '../shared/protocol.ts'
+import { audio } from './audio/engine.ts'
+import { connection } from './network/connection.ts'
+import { useWorkshop } from './store/workshop.ts'
+import { Dialog, HowTo, Inspector, Ornament, Settings, Toolbar } from './components/Overlays.tsx'
+import { Table } from './components/Table.tsx'
+import { TitleScene } from './scenes/TitleScene.tsx'
+
+type Overlay = 'help' | 'settings' | 'inspector' | 'private'
+const motes = Array.from({ length: 23 }, (_, i) => ({
+  x: 38 + ((i * 23) % 64), y: (i * 37) % 100, size: i % 6 === 0 ? 4 : i % 2 === 0 ? 3 : 2, duration: 7 + (i % 9), offset: -(i * 1.313),
+}))
+function Particles() {
+  return <div className="motes" aria-hidden="true">{motes.map((m, i) => <i key={i} style={{ left: m.x + '%', top: m.y + '%', width: m.size, height: m.size, '--pace': m.duration + 's', '--offset': m.offset + 's' } as React.CSSProperties}/>)}</div>
+}
+function Menu({ enter, open }: { enter: (mode: Mode) => void; open: (overlay: Overlay) => void }) {
+  const hero = useRef<HTMLDivElement>(null)
+  const view = useRef<{ x: number; y: number; refresh?: () => void }>({ x: 0, y: 0 })
+  const reduced = useWorkshop(s => s.settings.reduced)
+  function parallax(e: PointerEvent) {
+    if (reduced || e.pointerType !== 'mouse') return
+    const x = e.clientX / innerWidth - .5, y = e.clientY / innerHeight - .5
+    if (view.current.refresh) {
+      view.current.x = x; view.current.y = y
+      view.current.refresh()
+    } else {
+      hero.current?.style.setProperty('--drift-x', (x * 10).toFixed(1) + 'px')
+      hero.current?.style.setProperty('--drift-y', (y * 7).toFixed(1) + 'px')
+    }
+  }
+  return <main className="menu-screen" onPointerMove={parallax}>
+    <div className="menu-art" ref={hero}><TitleScene view={view}/></div><div className="menu-shade"/><Particles/>
+    <section className="menu-content" aria-label="Main menu">
+      <p className="menu-kicker"><span>✦</span> A White Elephant Game <span>✦</span></p>
+      <h1 className="game-title" aria-label="Rattle and Steal"><span>Rattle</span><span className="last-title"><i>&amp;</i> Steal</span></h1>
+      <Ornament className="title-rule"/>
+      <p className="tagline">Shake it. Guess it. Steal it.</p>
+      <div className="menu-actions">
+        <button className="action primary quick-action" onClick={() => enter('quick')}><Gift size={24} strokeWidth={1.65}/><span><strong>Quick Table</strong><small>Solo with three bots</small></span><ArrowRight className="menu-arrow" size={19}/></button>
+        <button className="action menu-secondary" onClick={() => enter('public')}><Globe size={20} strokeWidth={1.65}/><span>Play Online</span><ArrowRight className="menu-arrow" size={16}/></button>
+        <button className="action menu-secondary" onClick={() => open('private')}><LockKeyhole size={19} strokeWidth={1.65}/><span>Create Private Table</span><ArrowRight className="menu-arrow" size={16}/></button>
+      </div>
+      <button className="text-button how" onClick={() => open('help')}><CircleHelp size={16}/> How to Play</button>
+    </section>
+    <footer className="menu-footer"><div><span><Users size={14}/> 1–4 Players</span><i/><span><Sparkles size={14}/> Holiday Party Game</span></div><button className="text-button" onClick={() => open('inspector')}><Radio size={15}/> Behind the Workshop <ArrowRight size={13}/></button></footer>
+  </main>
+}
+function PrivateMenu({ invitation, enter, close }: { invitation: string; enter: (mode: Mode, code?: string) => void; close: () => void }) {
+  const [code, setCode] = useState(invitation)
+  const join = (event: FormEvent) => { event.preventDefault(); if (code.length === 5) enter('private', code) }
+  return <Dialog title="Private Table" subtitle="Gather your own crew for the exchange." onClose={close} icon={<LockKeyhole/>}>
+    {!invitation && <button className="action primary wide" onClick={() => enter('private')}><Gift size={18}/> Create a table <ArrowRight size={16}/></button>}
+    <form className="join-form" onSubmit={join}><label htmlFor="room-code">Have an invitation code?</label><div><input id="room-code" autoComplete="off" maxLength={5} required pattern="[A-Z0-9]{5}" placeholder="5 characters" value={code} onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}/><button className="action secondary" disabled={code.length !== 5}>Join table</button></div></form>
+  </Dialog>
+}
+function App() {
+  const invite = new URLSearchParams(location.search).get('table')?.toUpperCase() || ''
+  const [overlay, setOverlay] = useState<Overlay | undefined>(/^[A-Z0-9]{5}$/.test(invite) ? 'private' : undefined)
+  const room = useWorkshop(s => s.room)
+  const session = useWorkshop(s => s.session)
+  const status = useWorkshop(s => s.status)
+  const settings = useWorkshop(s => s.settings)
+  const error = useWorkshop(s => s.error)
+  useEffect(() => { connection.restore() }, [])
+  useEffect(() => { document.documentElement.dataset.motion = settings.reduced ? 'reduced' : 'full' }, [settings.reduced])
+  function open(type: Overlay) { audio.unlock(); audio.play('tap'); setOverlay(type) }
+  function enter(mode: Mode, code?: string) {
+    audio.unlock()
+    audio.play('tap')
+    setOverlay(undefined)
+    connection.join({ type: 'JOIN_ROOM', mode, code, name: settings.name || undefined, location: settings.location })
+  }
+  function leave() {
+    audio.play('tap'); connection.leave(); setOverlay(undefined)
+    if (location.search) history.replaceState(null, '', location.pathname)
+  }
+  const close = () => setOverlay(undefined)
+  const waiting = !room && !['idle', 'online'].includes(status)
+  return <div className={'game ' + (room ? 'playing' : 'menu')}>
+    {room && <div className="table-backdrop"/>}
+    <Toolbar onOpen={open}/>
+    {room && session ? <Table room={room} you={session.player} destination={session.destination} leave={leave} again={() => enter(room.mode)} open={open}/> : <Menu enter={enter} open={open}/>}
+    {waiting && <Dialog title={status === 'offline' ? 'Connection interrupted' : status === 'retrying' ? 'Reconnecting to the workshop…' : 'Waking up the workshop…'} onClose={leave} icon={<Gift/>}>
+      <div className="connection-dialog" role="status">{status === 'dialing' ? 'Opening a WebSocket to the workshop.' : status === 'joining' ? 'Connected. The server is preparing your seat.' : status === 'retrying' ? 'Trying the server again.' : error}</div>
+      {status === 'offline' && connection.canRetry() && <button className="action primary wide" onClick={() => connection.retry()}>Retry connection</button>}
+      <button className="text-button" onClick={leave}>Return to workshop</button>
+    </Dialog>}
+    {!waiting && overlay === 'help' && <HowTo onClose={close}/>}
+    {!waiting && overlay === 'settings' && <Settings onClose={close}/>}
+    {!waiting && overlay === 'inspector' && <Inspector onClose={close}/>}
+    {!room && !waiting && overlay === 'private' && <PrivateMenu invitation={invite} enter={enter} close={close}/>}
+  </div>
+}
+createRoot(document.getElementById('root')!).render(<App/>)

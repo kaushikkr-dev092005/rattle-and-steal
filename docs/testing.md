@@ -1,0 +1,35 @@
+# Testing
+
+Run with Node 24. Start Netlify Dev with `npm run dev` before running the scripts that target an existing server. Playwright can also start it automatically. Install Playwright Chromium with `npx playwright install chromium` if a suitable local Chrome or Chromium is unavailable.
+
+| Command | Coverage |
+| --- | --- |
+| `npm test` | Deterministic game rules, hidden-state projection, valid and invalid moves, contested ownership, tie defense, deadlines, bots, scoring, seat recovery and capacity. Includes 1,000 seeded matches with round-completion, inventory and draw-distribution assertions. |
+| `npm run test:e2e` | Chrome title and settings, live inspector, a full Quick Table, physical canvas shake, reveal and rematch, a two-browser private table, session reload, mobile touch and visual cues, expired invitation, missing WebGL fallback. |
+| `npm run test:integration` | Four real public WebSocket clients, synchronized selected and stolen gifts, private cues, agreement on final scores, denied origin, malformed input, duplicate moves and oversized-frame handling. |
+| `npm run load -- 24` | 24 simultaneous Quick Table rooms and four ping round trips per socket. |
+| `npm run measure` | Menu transfer size, join-to-canvas duration, five-second animation frame sample and screenshots. |
+| `npx netlify build --offline` | Production-context static build and Netlify configuration resolution. |
+
+For the local restart rehearsal, set `WORKSHOP_RESTART=1` before `npm run test:integration`. The integration test updates the server entry's modification time to trigger the Netlify Dev process replacement. It waits for the checkpoint queue, observes the previous socket close, checks that the replacement has a new uptime and reclaims the same seat from Netlify Dev's Blobs sandbox. Run this test separately from other browser suites because it intentionally restarts their shared server.
+
+## Recorded runs
+
+- The Vitest suite passed **7 tests**, including 1,000 seeded matches.
+- All **6 Playwright scenarios** passed on the final browser build across the main run and the private-table rerun. The private-table test waits for the guest's own session event before reloading.
+- Four real WebSocket clients built a public game together and agreed on the final ownership and scores. The local restart rehearsal recovered the original seat from the Blobs sandbox.
+- The bounded load sample admitted **24 clients** and returned **96 of 96 pings**. Join latency was **546 ms p50** and **555 ms p95**. Production capacity remains unmeasured.
+- The production-context offline Netlify build, strict TypeScript and the dependency audit for production packages passed.
+
+## Browser performance sample
+
+| Chrome profile | Initial transfer | Quick Table click to 3D canvas | Mean animation callbacks | p95 frame interval |
+| --- | ---: | ---: | ---: | ---: |
+| Desktop, 1440 × 900 | 712 kB | 1.21 s | 116/s | 9 ms |
+| Pixel 7 emulation | 712 kB | 1.04 s | 116/s | 9 ms |
+
+The largest individual chunk is a 719 kB uncompressed Three.js bundle loaded when entering the tabletop. The load sample covers lobby admission and ping traffic. A separate health sample during active play reported 22 updates per second for one battle.
+
+## Environment
+
+Windows 11, Node 24.23.0, Netlify CLI 27.22.0, headless Chrome 158.0.8127.89, Intel Core i5-12450H, ANGLE on Intel UHD Graphics (Direct3D 11). Desktop and Pixel 7 emulation use the same laptop. Frame measurements capture browser animation callbacks over a five-second sample. Hosted deployment, sustained performance, physical phones and other browser engines remain unverified.

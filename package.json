@@ -1,0 +1,46 @@
+{
+  "name": "rattle-and-steal",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "npm run build && netlify dev --offline",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "test:integration": "node tooling/integration.mjs",
+    "load": "node tooling/load.mjs",
+    "measure": "node tooling/measure.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/cinzel": "5.3.0",
+    "@fontsource-variable/cormorant-garamond": "5.3.0",
+    "@fontsource-variable/dm-sans": "5.3.0",
+    "@netlify/blobs": "11.1.12",
+    "@netlify/server": "0.1.6",
+    "@react-three/drei": "10.7.7",
+    "@react-three/fiber": "9.5.0",
+    "lucide-react": "0.562.0",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "three": "0.181.2",
+    "zod": "4.6.7",
+    "zustand": "5.0.9"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.61.1",
+    "@types/node": "24.19.4",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.7",
+    "@types/three": "0.181.0",
+    "@types/ws": "8.18.2",
+    "netlify-cli": "27.22.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "4.1.12",
+    "ws": "8.23.1"
+  }
+}

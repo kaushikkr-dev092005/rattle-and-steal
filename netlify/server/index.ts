@@ -1,0 +1,36 @@
+import { getWebSockets, upgradeWebSocket, onHealthCheck, onShutdown, onStart } from '@netlify/server'
+import type { Context } from '@netlify/server'
+import { SOCKET_PATH } from '../../shared/protocol.ts'
+import { Workshop } from '../../server/rooms/workshop.ts'
+import { cleanName, sameOrigin } from '../../server/security/admission.ts'
+
+const workshop = new Workshop()
+const noStore = { 'cache-control': 'no-store' }
+onStart(async () => {
+  workshop.checkpoints.enableBlobs()
+  await workshop.start()
+})
+onHealthCheck(() => workshop.health())
+onShutdown(async ({ drained }) => {
+  await workshop.shutdown()
+  for (const socket of getWebSockets()) socket.close(1012, 'Workshop restarting')
+  await drained
+})
+export default async function handler(request: Request, context: Context) {
+  const url = new URL(request.url)
+  if (request.method === 'GET' && url.pathname === '/api/health') {
+    return Response.json({ ready: workshop.ready, ...workshop.metrics() }, { headers: noStore, status: workshop.ready ? 200 : 503 })
+  }
+  if (url.pathname === SOCKET_PATH && request.headers.get('upgrade')?.toLowerCase() === 'websocket') {
+    if (!sameOrigin(request, context.site?.url)) return new Response('Origin denied', { status: 403 })
+    if (!workshop.canUpgrade(context.ip)) return new Response('Workshop busy', { status: 503, headers: noStore })
+    const { socket, response } = upgradeWebSocket(request, { idleTimeout: 20 })
+    const link = workshop.attach(socket, context.ip, cleanName(context.geo?.city || context.geo?.country?.name))
+    socket.onopen = link.open
+    socket.onclose = link.close
+    socket.onerror = link.close
+    socket.onmessage = ({ data }) => link.message(data)
+    return response
+  }
+  return new Response('Not found', { status: 404 })
+}
