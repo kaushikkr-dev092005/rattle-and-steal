@@ -22,6 +22,29 @@ Use a Netlify project with Server Early Access available and a Site/Team where y
 
 [Netlify Server deploy instructions](https://docs.netlify.com/build/server/get-started/#deploy)
 
+### Deployment status
+
+**Production URL:** not deployed yet. The Netlify CLI on the build machine has no login and no linked site, so nothing here is faked. Run these three steps from the repo root with Node 24 (replace `npx netlify` with `node node_modules/netlify-cli/bin/run.js` if the project path contains `&`, which breaks the `.cmd` shims on Windows):
+
+```sh
+npx netlify login
+npx netlify link          # or: npx netlify init   (creates a new site)
+npx netlify deploy --build --prod
+```
+
+Then record the printed URL here and run the post-deploy smoke test:
+
+```sh
+WORKSHOP_URL=https://<your-site>.netlify.app node tooling/probe.mjs
+WORKSHOP_URL=https://<your-site>.netlify.app node tooling/integration.mjs
+```
+
+Manual post-deploy check: two desktop browsers and one phone join one Private Table, play a full match, then reload one client and confirm it reclaims its seat. The AI Gateway only activates after a production deploy exists, so run the Phase 2 gateway check (`/api/health` field `ai`) after the first prod deploy.
+
+### Local smoke test (verified)
+
+On Windows, `netlify dev` blocks on an interactive prompt unless `CI=1` is set. With `CI=1 netlify dev --offline` the server answers on `http://localhost:8888` in about 25 seconds. `node tooling/probe.mjs` and `node tooling/integration.mjs` both pass against it.
+
 ## 60-second demo
 
 | Time | Show |
