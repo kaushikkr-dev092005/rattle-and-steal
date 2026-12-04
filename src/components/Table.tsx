@@ -5,7 +5,8 @@ import { audio } from '../audio/engine.ts'
 import { motion, sendShake, useShaking } from '../game/interactions.ts'
 import { enablePhoneShake, motionSupported, touchDevice, usePhoneShake } from '../game/phoneShake.ts'
 import { planRattle } from '../audio/rattle.ts'
-import { connection, live, serverNow } from '../network/connection.ts'
+import { connection, live, pressStamp, serverNow } from '../network/connection.ts'
+import { markerPos } from '../../shared/marker.ts'
 import { useWorkshop } from '../store/workshop.ts'
 import { Ornament } from './Overlays.tsx'
 
@@ -54,7 +55,7 @@ function BattleControls({ room, you, online }: { room: RoomView; you: string; on
     const beat = Math.floor(elapsed / BEAT_MS)
     if (!online || !participant || elapsed < 0 || serverNow() >= battle.end || lastBeat.current === beat) return
     lastBeat.current = beat
-    connection.send({ type: 'BATTLE_INPUT', step: room.step })
+    connection.send({ type: 'BATTLE_INPUT', step: room.step, ts: pressStamp() })
     audio.play('pull')
   }
   useEffect(() => {
@@ -65,7 +66,7 @@ function BattleControls({ room, you, online }: { room: RoomView; you: string; on
       const beat = Math.min(battle.targets.length - 1, Math.floor(elapsed / BEAT_MS))
       const phase = Math.min(1, (elapsed - beat * BEAT_MS) / BEAT_MS)
       eased += (live.tension - eased) * .22
-      if (marker.current) marker.current.style.left = (phase * 100) + '%'
+      if (marker.current) marker.current.style.left = (markerPos(phase, battle.speeds?.[beat]) * 100) + '%'
       if (target.current) target.current.style.left = ((battle.targets[beat] - TARGET_WIDTH / 2) * 100) + '%'
       if (tension.current) tension.current.style.left = (50 - eased * 43) + '%'
       if (label.current) label.current.textContent = serverNow() < battle.start ? 'Get ready' : 'Beat ' + (beat + 1) + ' / ' + battle.targets.length

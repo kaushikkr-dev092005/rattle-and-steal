@@ -7,7 +7,7 @@ import { applyMove, advance, createMatch, nextWake, publicPlayers, snapshot, sta
 import { AiService, BANTER_VARIANTS } from '../ai/service.ts'
 import { cleanTheme } from '../ai/sanitize.ts'
 import { derivedStream } from '../game/catalog.ts'
-import { TICK_MS } from '../battles/timing.ts'
+import { FAIR_DEFAULT, TICK_MS, type FairConfig } from '../battles/timing.ts'
 import { Checkpoints, netlifyStorage, type Checkpoint } from '../persistence/checkpoints.ts'
 import { cleanName, Limit } from '../security/admission.ts'
 
@@ -45,11 +45,14 @@ export class Workshop {
   readonly capacity: number
   readonly features: Features
   readonly ai: AiService
+  readonly tug: FairConfig
   constructor(checkpoints = new Checkpoints(), capacity = ROOM_CAPACITY, features: Features = readFeatures(process.env), ai: AiService = new AiService({ env: process.env })) {
     this.checkpoints = checkpoints
     this.capacity = capacity
     this.features = features
     this.ai = ai
+    const comp = Number(process.env.TUG_MAX_COMP_MS)
+    this.tug = { ...FAIR_DEFAULT, maxCompMs: Number.isFinite(comp) && comp > 0 ? Math.min(300, comp) : FAIR_DEFAULT.maxCompMs }
   }
   // Flags as browsers see them. Themed gifts also need a usable model path, otherwise the lobby hides the theme box.
   get advertised(): Features { return { ...this.features, themePacks: this.features.themePacks && this.ai.available } }
@@ -60,10 +63,10 @@ export class Workshop {
   // The words bots say. It reads its lines from the AI service (model-written or canned) and never from the match draw counter.
   private context(room: Room): Context | undefined {
     const { match } = room
-    if (!this.features.aiMates) return
     const variant = match.banterId ?? '0'
-    return { banter: (event, who, extra) => who.personality
-      ? this.ai.line(variant, who.personality, event, derivedStream(match.seed, 'banter:' + match.step + ':' + event + ':' + who.id), extra?.sound) : undefined }
+    const banter: Context['banter'] = (event, who, extra) => who.personality
+      ? this.ai.line(variant, who.personality, event, derivedStream(match.seed, 'banter:' + match.step + ':' + event + ':' + who.id), extra?.sound) : undefined
+    return { ...(this.features.aiMates && { banter }), ...(this.features.fairTug && { fair: this.tug }) }
   }
   async start() {
     this.eventLoop.enable()

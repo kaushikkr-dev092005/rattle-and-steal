@@ -2,14 +2,19 @@ import { SOCKET_PATH, VERSION, type BattleView, type SendMessage, type ServerMes
 import { useWorkshop, type Session } from '../store/workshop.ts'
 import { audio } from '../audio/engine.ts'
 import { sanitizeFeatures } from '../../shared/features.ts'
+import { clockSample, estimateClock, MIN_SYNC_SAMPLES, SYNC_BURST, SYNC_INTERVAL_MS, type ClockSample } from '../../shared/clock.ts'
 import { vibrateForCue } from '../game/phoneShake.ts'
 
 const storageKey = 'rattle-seat-v1'
 type Join = Extract<SendMessage, { type: 'JOIN_ROOM' }>
 const state = useWorkshop.getState
 const update = useWorkshop.setState
-export const live = { clockOffset: 0, tension: 0, battleStep: -1, inertia: .5 }
-export function serverNow() { return Date.now() + live.clockOffset }
+export const live = { clockOffset: 0, tension: 0, battleStep: -1, inertia: .5, rtt: 0, jitter: 0, samples: 0 }
+// Sub-millisecond client clock. Offsets are measured against it, so the same clock must be used to read server time.
+export const clientNow = () => performance.timeOrigin + performance.now()
+export function serverNow() { return clientNow() + live.clockOffset }
+// A press is stamped with the player's best estimate of server time, once enough clock samples have arrived.
+export const pressStamp = () => state().features.fairTug && live.samples >= MIN_SYNC_SAMPLES ? Math.round(serverNow() * 10) / 10 : undefined
 function readSession(): Session | undefined {
   try { return JSON.parse(sessionStorage.getItem(storageKey) ?? 'null') ?? undefined } catch { return undefined }
 }
@@ -26,6 +31,9 @@ class Connection {
   private lastReply = 0
   private sequence = 0
   private lastBattle?: BattleView
+  private syncTimer?: number
+  private samples: ClockSample[] = []
+  private pings = new Map<number, number>()
   restore() {
     const session = readSession()
     if (session) { update({ session }); this.connect() }
@@ -53,6 +61,7 @@ class Connection {
   }
   private close() {
     clearInterval(this.heartbeat)
+    clearInterval(this.syncTimer)
     clearTimeout(this.retryTimer)
     clearTimeout(this.timeout)
     const old = this.socket
@@ -88,14 +97,43 @@ class Connection {
     update({ status: 'retrying' })
     this.retryTimer = window.setTimeout(() => this.connect(), Math.min(6500, 600 * 2 ** this.retries++) + Math.random() * 180)
   }
+  // NTP-style ping-pong: a burst of pings on connect and every 30 seconds. The lowest-RTT samples decide offset, rtt and jitter.
+  private startSync() {
+    clearInterval(this.syncTimer)
+    this.burst()
+    this.syncTimer = window.setInterval(() => this.burst(), SYNC_INTERVAL_MS)
+  }
+  private burst() {
+    this.samples = []
+    this.pings.clear()
+    for (let i = 0; i < SYNC_BURST; i++) window.setTimeout(() => {
+      if (this.socket?.readyState !== WebSocket.OPEN) return
+      const t0 = clientNow()
+      this.pings.set(t0, t0)
+      this.send({ type: 'PING', echo: t0 })
+    }, i * 130)
+  }
+  private sample(sample: ClockSample) {
+    this.samples.push(sample)
+    if (this.samples.length < MIN_SYNC_SAMPLES) return
+    const estimate = estimateClock(this.samples)
+    if (!estimate) return
+    live.clockOffset = estimate.offset
+    live.rtt = estimate.rtt
+    live.jitter = estimate.jitter
+    live.samples = estimate.samples
+    update({ latency: Math.round(estimate.rtt) })
+  }
   send(message: SendMessage) {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ ...message, v: VERSION, id: crypto.randomUUID() }))
   }
   private receive(message: ServerMessage) {
     switch (message.type) {
       case 'READY': {
-        live.clockOffset = message.now - Date.now()
+        live.clockOffset = message.now - clientNow()
+        live.samples = 0
         update({ status: 'joining', features: sanitizeFeatures(message.features) })
+        this.startSync()
         const seat = state().session
         if (seat) this.send({ type: 'RECONNECT', code: seat.code, token: seat.token })
         else if (this.wanted) this.send(this.wanted)
@@ -116,9 +154,11 @@ class Connection {
         break
       }
       case 'PONG': {
+        const sent = this.pings.get(message.echo)
+        if (sent !== undefined) { this.pings.delete(message.echo); this.sample(clockSample(sent, message.now, clientNow())); break }
         const rtt = Date.now() - message.echo
-        live.clockOffset = message.now - Date.now() + rtt * .5
-        update({ latency: rtt })
+        if (!state().features.fairTug) live.clockOffset = message.now - clientNow() + rtt * .5
+        update({ latency: Math.round(rtt) })
         break
       }
       case 'ROOM_STATE': {

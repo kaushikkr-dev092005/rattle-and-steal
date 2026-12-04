@@ -42,3 +42,17 @@ Windows 11, Node 24.23.0, Netlify CLI 27.22.0, headless Chrome 158.0.8127.89, In
 `tests/ai.test.ts` uses a mocked model client, so no network or credits are needed. It covers markup and control-character stripping, the content filter (including ordinary themes such as "Dickens Christmas"), pack validation (wrong size, bad enums, duplicates, over-length, filtered text, invented values ignored), caching in memory and in a store, one regeneration after invalid JSON, fallback after timeout, upstream error, over-length output and injected output, injection themes never reaching the model, the kill switch, the per-table cap, the per-host theme rate limit, presence-only reporting of gateway variables, banter validation and canned fallback, identical outcomes with and without banter over 25 seeds, server-decided truthful and false claims, catalog-owned values under a themed pack, hidden unopened gifts, and the `SET_THEME` flow (host only, lobby only, wait then fallback, flag off, schema).
 
 Not covered, and only possible after a production deploy: the real AI Gateway and whether the Netlify Server process receives its variables. After deploying, open `/api/health` and check `ai.mode` and `ai.gateway`.
+## Phase 3 coverage (latency-fair tug-of-war)
+
+`tests/fairness.test.ts` runs real engine code in virtual time (no sleeping). It covers clock estimation (outlier rejection, offset error within 8 ms median and 25 ms at the 95th percentile for a 250 ms link), the marker function (monotonic, exact inverse), seeded and public speed patterns, press verification, and the lifecycle (grace window, tape records, legacy fallback).
+
+**Fairness harness.** A 20 ms link (10 ms one way) and a 250 ms link (125 ms one way, heavier queueing) share one reaction-time distribution (normal, 50 ms standard deviation around the marker) and each runs its own simulated ping-pong burst, so clock-sync error is included. Roles are randomized each duel. Recorded runs:
+
+| 2,000 duels | 20 ms player win rate |
+| --- | ---: |
+| Fair mode (this release) | 50.05% |
+| Receive-time judging with no compensation | 74.8% |
+
+The asserted band is 50% ± 5%. Refused honest presses were 0.13% of all presses. Forged stamps (future, stale, replayed, rapid-fire, beyond what the connection explains, non-finite) are rejected without changing state. `tooling/integration.mjs` also sends timestamped presses and a forged future stamp against a real server.
+
+The harness models network delay and human timing, not real device clocks, Wi-Fi bursts or browser input latency. Check the `?debug=1` overlay on real devices after deploying.

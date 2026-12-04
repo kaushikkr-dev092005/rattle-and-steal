@@ -8,7 +8,8 @@ import '@fontsource-variable/dm-sans/wght.css'
 import './styles/workshop.css'
 import type { Mode } from '../shared/protocol.ts'
 import { audio } from './audio/engine.ts'
-import { connection } from './network/connection.ts'
+import { connection, live } from './network/connection.ts'
+import { compensation } from '../shared/clock.ts'
 import { useWorkshop } from './store/workshop.ts'
 import { Dialog, HowTo, Inspector, Ornament, Settings, Toolbar } from './components/Overlays.tsx'
 import { Table } from './components/Table.tsx'
@@ -61,6 +62,21 @@ function PrivateMenu({ invitation, enter, close }: { invitation: string; enter: 
     <form className="join-form" onSubmit={join}><label htmlFor="room-code">Have an invitation code?</label><div><input id="room-code" autoComplete="off" maxLength={5} required pattern="[A-Z0-9]{5}" placeholder="5 characters" value={code} onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}/><button className="action secondary" disabled={code.length !== 5}>Join table</button></div></form>
   </Dialog>
 }
+// ?debug=1 shows the clock-sync estimate that latency-fair tug-of-war uses.
+function DebugOverlay() {
+  const [, tick] = useState(0)
+  const fair = useWorkshop(s => s.features.fairTug)
+  useEffect(() => { const timer = setInterval(() => tick(n => n + 1), 500); return () => clearInterval(timer) }, [])
+  return <aside className="debug-overlay" aria-label="Network debug">
+    <strong>Clock sync</strong>
+    <span>fair tug {fair ? 'on' : 'off'}</span>
+    <span>rtt {live.rtt.toFixed(1)} ms</span>
+    <span>offset {live.clockOffset.toFixed(1)} ms</span>
+    <span>jitter {live.jitter.toFixed(1)} ms</span>
+    <span>compensation {compensation(live.rtt, 150).toFixed(1)} ms</span>
+    <span>samples {live.samples}</span>
+  </aside>
+}
 function App() {
   const invite = new URLSearchParams(location.search).get('table')?.toUpperCase() || ''
   const [overlay, setOverlay] = useState<Overlay | undefined>(/^[A-Z0-9]{5}$/.test(invite) ? 'private' : undefined)
@@ -84,7 +100,9 @@ function App() {
   }
   const close = () => setOverlay(undefined)
   const waiting = !room && !['idle', 'online'].includes(status)
+  const debug = new URLSearchParams(location.search).get('debug') === '1'
   return <div className={'game ' + (room ? 'playing' : 'menu')}>
+    {debug && <DebugOverlay/>}
     {room && <div className="table-backdrop"/>}
     <Toolbar onOpen={open}/>
     {room && session ? <Table room={room} you={session.player} destination={session.destination} leave={leave} again={() => enter(room.mode)} open={open}/> : <Menu enter={enter} open={open}/>}

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { utimes } from 'node:fs/promises'
 import { base, WorkshopClient, pause } from './client.mjs'
+import { markerTime } from '../shared/marker.ts'
 
 const clients = []
 async function connect(origin) {
@@ -64,10 +65,12 @@ try {
   assert.ok(conflict.battle)
   const copies = await Promise.all(peers.map(client => phase(client, 'battle', next.step)))
   assert.ok(copies.every(room => JSON.stringify(room.battle) === JSON.stringify(conflict.battle)))
-  const { start: timestamp, targets } = conflict.battle
-  await Promise.all(targets.map((target, i) => pause(Math.max(0, timestamp + (i + target) * 750 - Date.now())).then(() => {
-    attacker.send({ type: 'BATTLE_INPUT', step: conflict.step })
-    attacker.send({ type: 'BATTLE_INPUT', step: conflict.step })
+  const { start: timestamp, targets, speeds } = conflict.battle
+  assert.ok(Array.isArray(speeds) && speeds.length === targets.length, 'the seeded marker speed pattern is public')
+  // Aim at the moment the seeded marker crosses each target. Presses carry the claimed server time (same machine, so the clocks agree).
+  await Promise.all(targets.map((target, i) => pause(Math.max(0, timestamp + (i + markerTime(target, speeds[i])) * 750 - Date.now())).then(() => {
+    attacker.send({ type: 'BATTLE_INPUT', step: conflict.step, ts: Date.now() })
+    attacker.send({ type: 'BATTLE_INPUT', step: conflict.step, ts: Date.now() + 10_000 }) // forged future stamp, must be refused
   })))
   await first.wait('BATTLE_STATE', msg => msg.step === conflict.step && msg.tension > 0)
   const replacement = await phase(first, 'replacement', conflict.step)

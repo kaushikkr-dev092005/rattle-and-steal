@@ -191,6 +191,17 @@ test('a phone shake after an explicit tap reaches the server and plays back with
     expect(game.errors).toEqual([])
   } finally { await mobile.close() }
 })
+test('?debug=1 shows a clock-sync estimate built from at least eight samples', async ({ page }) => {
+  await page.goto('/?debug=1')
+  const overlay = page.getByLabel('Network debug')
+  await expect(overlay).toBeVisible()
+  await page.getByRole('button', { name: /Quick Table/ }).click()
+  await expect(overlay).toContainText('fair tug on')
+  await expect.poll(async () => Number(/samples (\d+)/.exec(await overlay.innerText())?.[1] ?? 0), { timeout: 8000 }).toBeGreaterThanOrEqual(8)
+  const text = await overlay.innerText()
+  for (const label of ['rtt', 'offset', 'jitter', 'compensation']) expect(text).toContain(label)
+  expect(Number(/rtt ([\d.]+) ms/.exec(text)![1])).toBeLessThan(200)
+})
 test('a closed invitation produces a recoverable error', async ({ page }) => {
   await page.goto('/?table=00000')
   await page.getByRole('button', { name: 'Join table' }).click()

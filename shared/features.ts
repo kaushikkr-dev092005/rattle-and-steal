@@ -1,12 +1,12 @@
 // Feature flags. The server reads FEATURE_<NAME> environment variables (for example FEATURE_PHONE_SHAKE=0)
 // and advertises the result to browsers in READY, so a feature can be switched off without a code change.
 // A client that connects to a server that does not advertise flags treats every feature as off.
-export const FEATURE_KEYS = ['acoustics', 'phoneShake', 'aiMates', 'themePacks'] as const
+export const FEATURE_KEYS = ['acoustics', 'phoneShake', 'aiMates', 'themePacks', 'fairTug'] as const
 export type FeatureKey = typeof FEATURE_KEYS[number]
 export type Features = Record<FeatureKey, boolean>
 
-export const DEFAULT_FEATURES: Features = { acoustics: true, phoneShake: true, aiMates: true, themePacks: true }
-export const NO_FEATURES: Features = { acoustics: false, phoneShake: false, aiMates: false, themePacks: false }
+export const DEFAULT_FEATURES: Features = { acoustics: true, phoneShake: true, aiMates: true, themePacks: true, fairTug: true }
+export const NO_FEATURES: Features = { acoustics: false, phoneShake: false, aiMates: false, themePacks: false, fairTug: false }
 
 export const featureEnvName = (key: FeatureKey) => 'FEATURE_' + key.replace(/[A-Z]/g, c => '_' + c).toUpperCase()
 

@@ -52,3 +52,6 @@ Glass rings high, inharmonic and long. Metal is bright. Wood is low and short. C
 Bot opponents trash-talk in short lines and sometimes claim what they heard. About half of those claims are true and half are bluffs, and the server decides which. Treat them as table talk. A claim names only a kind of sound, never a parcel. Bots play exactly as before.
 
 On a private table the host can type a theme such as "90s nostalgia" before pressing Start. The workshop then renames the twelve gifts and writes new sound clues and rattles for them. Points never change: the best gift keeps the highest value, and the worst keeps its dud score. If the theme cannot be used or the model is slow, the table plays with the classic gifts.
+## Fair pulls
+
+Your pull is timed by when you pressed, not when the server heard about it. The server measures your connection and allows up to 150 ms of lag compensation. Players in Delhi and Frankfurt compete on equal terms. The marker's speed changes from beat to beat, so watch the marker, not the clock.

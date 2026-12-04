@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto'
 import { MAX_INSPECTIONS, ROUNDS, type ClientMessage, type GameEvent, type GiftView, type Mode, type Phase, type PlayerView, type RoomView, type SoundCue, type ThemeView } from '../../shared/protocol.ts'
-import { createBattle, publicBattle, pull, strength, updateTension, TICK_MS, type Battle } from '../battles/timing.ts'
+import { createBattle, publicBattle, pull, pullFair, strength, updateTension, TICK_MS, type Battle, type FairConfig } from '../battles/timing.ts'
 import { botPullTimes, chooseBotAction, personalities, reactions, type Personality } from '../bots/strategy.ts'
 import type { BanterEvent } from '../ai/personas.ts'
 import type { GiftSpec } from '../ai/packs.ts'
@@ -14,11 +14,14 @@ export type Match = {
   inspected: string[]; heard: Record<string, string>; botAt: number; events: GameEvent[]; battle?: Battle;
   reveal?: RoomView['reveal']; winners: string[];
   // Optional, additive fields. A themed pack re-skins names, clues and acoustics only. Values, rarity and models stay the catalog's.
-  theme?: ThemeView; pack?: GiftSpec[]; banterId?: string;
+  theme?: ThemeView; pack?: GiftSpec[]; banterId?: string; tape?: PressRecord[];
 }
 // Bot banter. Lines are written ahead of time and chosen with a stream that never touches match.draws, so words cannot change outcomes.
 export type BanterProvider = (event: BanterEvent, who: Player, extra?: { sound?: string }) => string | undefined
-export type Context = { banter?: BanterProvider }
+export type Context = { banter?: BanterProvider; fair?: FairConfig }
+// Every judged press, accepted or not, with the sender's claimed server time and the server's receive time.
+export type PressRecord = { k: 'press'; step: number; p: string; claimed: number; received: number; ok: boolean; why?: string }
+const TAPE_CAP = 300
 type Action = Extract<ClientMessage, { type: 'INSPECT_GIFT' | 'SHAKE_GIFT' | 'SELECT_GIFT' | 'REQUEST_STEAL' | 'BATTLE_INPUT' }>
 type Move = Omit<Extract<Action, { type: 'INSPECT_GIFT' | 'SELECT_GIFT' | 'REQUEST_STEAL' }>, 'v' | 'id'> |
   Omit<Extract<Action, { type: 'SHAKE_GIFT' }>, 'v' | 'id'> | Omit<Extract<Action, { type: 'BATTLE_INPUT' }>, 'v' | 'id'>
@@ -147,15 +150,15 @@ function nextTurn(match: Match, now: number, ctx?: Context) {
   const botWon = bots.find(p => match.winners.includes(p.id))
   say(match, ctx, botWon ?? bots[0], botWon ? 'win' : 'lose', now)
 }
-function beginBattle(match: Match, gift: Gift, id: string, now: number) {
+function beginBattle(match: Match, gift: Gift, id: string, now: number, ctx?: Context) {
   gift.contests++
-  const battle = createBattle(gift.id, id, gift.owner!, now, () => random(match))
+  const battle = createBattle(gift.id, id, gift.owner!, now, () => random(match), ctx?.fair)
   for (const combatant of [id, gift.owner!]) {
     const p = player(match, combatant)!
-    if (assisted(p)) battle.botTimes[combatant] = botPullTimes(battle.start, battle.targets, personality(p, match), () => random(match))
+    if (assisted(p)) battle.botTimes[combatant] = botPullTimes(battle.start, battle.targets, personality(p, match), () => random(match), battle.speeds)
   }
   match.battle = battle
-  changePhase(match, 'battle', battle.end)
+  changePhase(match, 'battle', battle.end + (battle.grace ?? 0))
 }
 function finishBattle(match: Match, now: number, ctx?: Context) {
   const battle = match.battle!
@@ -180,14 +183,22 @@ function finishBattle(match: Match, now: number, ctx?: Context) {
 export function applyMove(match: Match, id: string, move: Move, now: number, latency = 0, ctx?: Context): Result {
   if (move.step !== match.step || !player(match, id) || now >= match.deadline) return { error: 'That moment has passed.' }
   if (move.type === 'BATTLE_INPUT') {
-    return match.battle && pull(match.battle, id, now, latency) ? { changed: true } : { error: 'Wait for the next beat.' }
+    const battle = match.battle
+    if (!battle) return { error: 'Wait for the next beat.' }
+    if (ctx?.fair && move.ts !== undefined && battle.speeds) {
+      const verdict = pullFair(battle, id, move.ts, now, latency * 2, ctx.fair)
+      const tape = match.tape ??= []
+      if (tape.length < TAPE_CAP) tape.push({ k: 'press', step: match.step, p: id, claimed: move.ts, received: now, ok: verdict.ok, ...(!verdict.ok && { why: verdict.why }) })
+      return verdict.ok ? { changed: true } : { error: 'Wait for the next beat.' }
+    }
+    return pull(battle, id, now, latency) ? { changed: true } : { error: 'Wait for the next beat.' }
   }
   if ((match.phase !== 'turn' && match.phase !== 'replacement') || match.actor !== id) return { error: 'Wait for your turn.' }
   const gift = match.gifts.find(g => g.id === move.gift)
   if (!gift) return { error: 'That present is unavailable.' }
   if (move.type === 'REQUEST_STEAL') {
     if (match.phase !== 'turn' || !gift.owner || gift.owner === id || gift.contests >= 2) return { error: 'That gift cannot be contested.' }
-    beginBattle(match, gift, id, now)
+    beginBattle(match, gift, id, now, ctx)
     return { changed: true }
   }
   if (gift.owner) return { error: 'That present is already open.' }
@@ -262,7 +273,7 @@ export function advance(match: Match, now: number, ctx?: Context) {
       }
     }
     updateTension(battle)
-    if (now >= battle.end) finishBattle(match, now, ctx)
+    if (now >= battle.end + (battle.grace ?? 0)) finishBattle(match, now, ctx)
     return
   }
   if (match.phase === 'round-end' && now >= match.deadline) {

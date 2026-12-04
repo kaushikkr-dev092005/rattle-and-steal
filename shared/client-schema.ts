@@ -14,7 +14,7 @@ export const ClientSchema = z.discriminatedUnion('type', [
   z.strictObject({ ...move, type: z.literal('SHAKE_GIFT'), intensity: z.number().min(0).max(1), pan: z.number().min(-1).max(1), seq: z.number().int().min(0).max(0xffffffff).optional() }),
   z.strictObject({ ...move, type: z.literal('SELECT_GIFT') }),
   z.strictObject({ ...move, type: z.literal('REQUEST_STEAL') }),
-  z.strictObject({ ...action, type: z.literal('BATTLE_INPUT'), step: z.number().int().nonnegative() }),
+  z.strictObject({ ...action, type: z.literal('BATTLE_INPUT'), step: z.number().int().nonnegative(), ts: z.number().finite().optional() }),
   z.strictObject({ ...action, type: z.literal('PING'), echo: z.number().finite() }),
   z.strictObject({ ...action, type: z.literal('CLOCK_ACK'), nonce: z.string().max(48) }),
 ])

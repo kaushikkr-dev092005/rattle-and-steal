@@ -1,4 +1,5 @@
 import { BEAT_MS, type GiftView, type PlayerView } from '../../shared/protocol.ts'
+import { markerTime } from '../../shared/marker.ts'
 export const personalities = ['Hoarder', 'Chaos Uncle', 'Detective', 'Opportunist'] as const
 export type Personality = typeof personalities[number]
 export const reactions: Record<Personality, string> = {
@@ -28,7 +29,7 @@ export function chooseBotAction({ personality, player, players, unopened, steala
   assessed.sort((a, b) => b.score - a.score)
   return { type: 'SELECT_GIFT', gift: assessed[0].gift.id } as const
 }
-export function botPullTimes(start: number, targets: number[], personality: Personality, random: () => number) {
+export function botPullTimes(start: number, targets: number[], personality: Personality, random: () => number, speeds?: number[]) {
   const error = { Hoarder: .35, 'Chaos Uncle': .49, Detective: .27, Opportunist: .32 }[personality]
-  return targets.map((target, i) => random() < .055 ? -1 : Math.round(start + BEAT_MS * (i + Math.min(.94, Math.max(.08, target + (random() - .5) * error)))))
+  return targets.map((target, i) => random() < .055 ? -1 : Math.round(start + BEAT_MS * (i + markerTime(Math.min(.94, Math.max(.08, target + (random() - .5) * error)), speeds?.[i]))))
 }
