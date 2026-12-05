@@ -1,6 +1,6 @@
 // Model access. The server never decides anything from a model reply: replies are parsed, validated and clamped by the callers.
 export type AiRequest = { system: string; user: string; maxTokens: number; timeoutMs: number }
-export type AiReply = { text: string; inputTokens: number; outputTokens: number }
+export type AiReply = { text: string; inputTokens: number; outputTokens: number; stop?: string }
 export interface AiClient { complete(request: AiRequest): Promise<AiReply> }
 export type Env = Record<string, string | undefined>
 
@@ -22,12 +22,12 @@ export function sdkClient(model: string): AiClient {
     async complete({ system, user, maxTokens, timeoutMs }) {
       client ??= import('@anthropic-ai/sdk').then(({ default: Anthropic }) => new Anthropic({ maxRetries: 0 }) as never)
       const reply = await (await client).messages.create(
-        { model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }] },
+        { model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }], thinking: { type: 'disabled' } }, // plain structured output: reasoning would only spend the token budget
         { timeout: timeoutMs, signal: AbortSignal.timeout(timeoutMs) },
-      ) as { content?: Array<{ type: string; text?: string }>; usage?: { input_tokens?: number; output_tokens?: number } }
+      ) as { content?: Array<{ type: string; text?: string }>; stop_reason?: string; usage?: { input_tokens?: number; output_tokens?: number } }
       return {
         text: (reply.content ?? []).filter(part => part.type === 'text').map(part => part.text ?? '').join(''),
-        inputTokens: reply.usage?.input_tokens ?? 0, outputTokens: reply.usage?.output_tokens ?? 0,
+        inputTokens: reply.usage?.input_tokens ?? 0, outputTokens: reply.usage?.output_tokens ?? 0, stop: reply.stop_reason,
       }
     },
   }

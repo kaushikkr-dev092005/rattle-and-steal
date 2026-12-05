@@ -72,3 +72,20 @@ Turn order and steals vary. If recording the demo, use a live battle from the sa
 | `TUG_MAX_COMP_MS` | Latency compensation cap for the tug-of-war (default 150, maximum 300). |
 
 The full 60 to 90 second walkthrough, including the restart beat, is in [demo-script.md](demo-script.md).
+## Findings from the first real deployment
+
+Run against https://rattle-and-steal-6449.netlify.app (Netlify Server, Free plan). These came from real traffic and are not visible locally.
+
+- **AI Gateway variables reach the Server process.** `/api/health` reports `ai.mode: direct` and all four gateway variables present, so the Function fallback is not needed.
+- **Disable extended thinking.** With thinking on, the model spent its entire token budget on reasoning and returned no text (`chars=0, stop=max_tokens`), taking 7 to 9 seconds. With `thinking: { type: 'disabled' }` a 12-gift pack arrives in about 4.5 seconds (860 tokens, `end_turn`).
+- **Pack calls need a longer timeout than 4 seconds.** Production sets `AI_TIMEOUT_MS=9000`. The Free plan limit is 90 credits a minute per team. Themes are cached in memory and Blobs, limited to 3 uncached themes per 10 minutes per address, and each table is capped at 8 model calls.
+- **Real model output needed tolerance.** Material and weight synonyms ("steel", "plastic", "porcelain", "lightweight") map to the seven materials. Slightly long names and clues are cut at a word. Wildly long or unknown-material replies are still rejected.
+- **A content-filter bug found by real output.** Several patterns matched word prefixes and blocked innocent words. They are now whole-word where needed, with regression tests ("Spice rack", "Pedometer", "Fire retardant blanket", "Rapeseed oil").
+- **`/api/health` shows why the model failed.** `ai.lastError`, `lastReject`, `lastStop`, `lastShape` and `lastMs` hold rule names, error types and reply shapes only, never model text.
+- **Netlify shows a "Powered by Netlify" badge** in the bottom-right corner (about 170 by 44 px). The menu and table footers now keep their controls clear of it, checked at desktop and Pixel 7 sizes.
+- **Scripts must sync their clock like the browser.** `tooling/client.mjs` has `syncClock()`. Without it, a script that signs presses with a server timestamp is correctly refused by the fair-tug rules.
+- **The demo restart works on production.** A battle with 3650 ms left resumed with 3112 ms after a 2.5 s outage.
+
+## Keeping credit use low
+
+Production deploys, live model calls and bandwidth all use Netlify credits. Run the unit tests, the local browser suite and `tooling/mock-ai.mjs` first, since they are free. Use `node tooling/probe.mjs` for a cheap production smoke test. Avoid running the full browser suite or the AI probes against production, and avoid repeated deploys. To stop all model spending, set `AI_ENABLED=0`. Bots then use canned banter and the theme box is hidden.

@@ -18,8 +18,11 @@ export function cleanTheme(input: unknown) {
 const blocked = [
   /\b(fuck|shit|cunt|bitch|asshole|pussy|whore|slut)/i,
   /\b(dick|cock)\b/i,
-  /\b(nigg|fagg|retard|kike|spic|chink|tranny)/i,
-  /\b(rape|rapist|molest|pedo|porn|nude|naked|erotic|fetish|orgasm)/i,
+  /\b(nigg|fagg)/i,
+  /\b(retard(ed)?s?|kikes?|spics?|chinks?|trann(y|ies))\b/i,
+  /\b(rapes?|rapists?)\b/i,
+  /\b(molest|pedophil|porn|nudes?|naked|erotic|fetish|orgasm)/i,
+  /\bpedos?\b/i,
   /\bsex(y|ual)?\b/i,
   /\b(nazi|hitler|isis|terroris|genocide|holocaust|kkk)/i,
   /\b(kill (your|my)self|suicide|self[- ]?harm|murder|massacre)/i,

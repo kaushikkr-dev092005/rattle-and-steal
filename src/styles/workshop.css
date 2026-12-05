@@ -361,3 +361,10 @@ kbd { font: 650 10px 'DM Sans Variable', sans-serif; border: 1px solid #6e491c75
 .board ol { list-style: none; margin: 4px 0; padding: 0; display: flex; gap: 12px; justify-content: center; flex-wrap: wrap }
 .watch-list { display: grid; gap: 8px; margin: 8px 0 }
 .watch-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px }
+
+/* Netlify adds a fixed "Powered by Netlify" badge in the bottom-right corner of deployed sites (about 170 by 44 px). Keep controls clear of it. */
+:root { --badge-room: 72px }
+@media (min-width: 761px) { .menu-footer { padding-right: 190px } }
+@media (max-width: 760px) { .menu-footer { bottom: 70px; justify-content: flex-end } .menu-footer > div:first-child { display: none } .menu-screen { padding-bottom: 136px } }
+.table-screen { padding-bottom: var(--badge-room) }
+.lobby, .results { padding-bottom: var(--badge-room) }.table-footer button:last-child { margin-left: 0 } /* keep it clear of the badge in the corner */

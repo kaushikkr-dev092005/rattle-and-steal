@@ -10,6 +10,7 @@ async function connect(origin) {
   const client = new WorkshopClient(origin)
   clients.push(client)
   await client.wait('READY')
+  await client.syncClock() // like the browser, sync before any timed play
   return client
 }
 async function join(client, mode) {
@@ -71,12 +72,14 @@ try {
   assert.ok(conflict.battle)
   const copies = await Promise.all(peers.map(client => phase(client, 'battle', next.step)))
   assert.ok(copies.every(room => JSON.stringify(room.battle) === JSON.stringify(conflict.battle)))
+  const clock = attacker.estimate
+  console.log('Attacker clock sync: rtt', Math.round(clock.rtt), 'ms, offset', Math.round(clock.offset), 'ms, jitter', Math.round(clock.jitter), 'ms')
   const { start: timestamp, targets, speeds } = conflict.battle
   assert.ok(Array.isArray(speeds) && speeds.length === targets.length, 'the seeded marker speed pattern is public')
   // Aim at the moment the seeded marker crosses each target. Presses carry the claimed server time (same machine, so the clocks agree).
-  await Promise.all(targets.map((target, i) => pause(Math.max(0, timestamp + (i + markerTime(target, speeds[i])) * 750 - Date.now())).then(() => {
-    attacker.send({ type: 'BATTLE_INPUT', step: conflict.step, ts: Date.now() })
-    attacker.send({ type: 'BATTLE_INPUT', step: conflict.step, ts: Date.now() + 10_000 }) // forged future stamp, must be refused
+  await Promise.all(targets.map((target, i) => pause(Math.max(0, timestamp + (i + markerTime(target, speeds[i])) * 750 - attacker.serverNow())).then(() => {
+    attacker.send({ type: 'BATTLE_INPUT', step: conflict.step, ts: attacker.serverNow() })
+    attacker.send({ type: 'BATTLE_INPUT', step: conflict.step, ts: attacker.serverNow() + 10_000 }) // forged future stamp, must be refused
   })))
   await first.wait('BATTLE_STATE', msg => msg.step === conflict.step && msg.tension > 0)
   const replacement = await phase(first, 'replacement', conflict.step)

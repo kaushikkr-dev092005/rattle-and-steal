@@ -5,7 +5,7 @@ import { personalities, type Personality } from '../bots/strategy.ts'
 import { banterPrompt, banterSystemPrompt, pickLine, validatePersona } from './banter.ts'
 import { DEFAULT_MODEL, extractJson, functionClient, gatewayPresence, hasGateway, sdkClient, type AiClient, type Env } from './client.ts'
 import { cleanTheme, passesFilter } from './sanitize.ts'
-import { packPrompt, packSystemPrompt, validatePack, type GiftSpec } from './packs.ts'
+import { checkPack, packPrompt, packSystemPrompt, validatePack, type GiftSpec } from './packs.ts'
 import { cannedBanter, personas, type BanterBook, type BanterEvent } from './personas.ts'
 
 export const TABLE_CALL_CAP = 8 // model calls a single table may cause, across banter and themes
@@ -33,7 +33,7 @@ export class AiService {
   private packs = new Map<string, GiftSpec[] | null>()
   private loading = new Map<string, Promise<void>>()
   private failedAt = new Map<string, number>()
-  readonly stats = { calls: 0, failures: 0, timeouts: 0, rejected: 0, cacheHits: 0, capped: 0, throttled: 0, inputTokens: 0, outputTokens: 0, packsReady: 0, packsFallback: 0, bookModelLines: 0 }
+  readonly stats = { calls: 0, failures: 0, timeouts: 0, rejected: 0, cacheHits: 0, capped: 0, throttled: 0, inputTokens: 0, outputTokens: 0, packsReady: 0, packsFallback: 0, bookModelLines: 0, lastError: '', lastMs: 0, lastReject: '', lastStop: '', lastShape: '' }
 
   constructor(options: AiOptions = {}) {
     this.env = options.env ?? process.env
@@ -83,7 +83,7 @@ export class AiService {
     const book = { ...cannedBanter } as BanterBook
     let lines = 0
     await Promise.all(personas.map(async persona => {
-      const text = await this.call(table, { system: banterSystemPrompt, user: banterPrompt(persona), maxTokens: 700, timeoutMs: this.timeoutMs })
+      const text = await this.call(table, { system: banterSystemPrompt, user: banterPrompt(persona), maxTokens: 1100, timeoutMs: this.timeoutMs })
       const checked = validatePersona(text === undefined ? undefined : extractJson(text), persona.name)
       book[persona.name] = checked.lines
       lines += checked.fromModel
@@ -117,9 +117,11 @@ export class AiService {
     if (stored) { this.packs.set(key, stored); this.stats.cacheHits++; this.stats.packsReady++; return { status: 'ready', pack: stored, source: 'cache' } }
     if (!this.themes.allow(host, this.now())) { this.stats.throttled++; return { status: 'fallback', reason: 'Too many themes. Try again in a few minutes.' } }
     for (let attempt = 0; attempt < 2; attempt++) {
-      const text = await this.call(table, { system: packSystemPrompt, user: packPrompt(theme), maxTokens: 1100, timeoutMs: this.timeoutMs })
+      const text = await this.call(table, { system: packSystemPrompt, user: packPrompt(theme), maxTokens: 1600, timeoutMs: this.timeoutMs })
       if (text === undefined) break
-      const pack = validatePack(extractJson(text))
+      const parsed = extractJson(text)
+      const checked = parsed === undefined ? { why: 'not-json' } : checkPack(parsed)
+      const pack = 'pack' in checked ? checked.pack : undefined
       if (pack) {
         this.packs.set(key, pack)
         if (this.packs.size > 200) this.packs.delete(this.packs.keys().next().value!)
@@ -128,6 +130,7 @@ export class AiService {
         return { status: 'ready', pack, source: 'model' }
       }
       this.stats.rejected++
+      this.stats.lastReject = 'why' in checked ? checked.why : ''
     }
     this.stats.packsFallback++
     return { status: 'fallback', reason: 'The workshop will use the classic gifts.' }
@@ -141,6 +144,7 @@ export class AiService {
     this.tableCalls.set(table, used + 1)
     if (this.tableCalls.size > 500) this.tableCalls.delete(this.tableCalls.keys().next().value!)
     this.stats.calls++
+    const began = this.now()
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const reply = await Promise.race([
@@ -149,10 +153,17 @@ export class AiService {
       ])
       this.stats.inputTokens += reply.inputTokens
       this.stats.outputTokens += reply.outputTokens
-      this.log(`ai: call ok tokens_in=${reply.inputTokens} tokens_out=${reply.outputTokens}`)
+      this.stats.lastMs = this.now() - began
+      this.stats.lastStop = reply.stop ?? ''
+      // Structure only, never model text: length, first character class, fence and brace counts.
+      this.stats.lastShape = `chars=${reply.text.length} out=${reply.outputTokens} first=${/[{[]/.test(reply.text.trimStart()[0] ?? '') ? 'json' : /\s/.test(reply.text[0] ?? '') ? 'space' : 'prose'} fenced=${reply.text.includes('```')} braces=${(reply.text.match(/\{/g) ?? []).length}`
+      this.log(`ai: call ok ms=${this.stats.lastMs} tokens_in=${reply.inputTokens} tokens_out=${reply.outputTokens}`)
       return reply.text
     } catch (error) {
       this.stats.failures++
+      const status = (error as { status?: unknown })?.status // name and HTTP status only: messages can carry URLs
+      this.stats.lastError = (error instanceof Error ? error.name : 'error') + (typeof status === 'number' ? ' ' + status : '')
+      this.stats.lastMs = this.now() - began
       if (error instanceof Error && /timed out|abort/i.test(error.message + error.name)) this.stats.timeouts++
       this.log('ai: call failed ' + (error instanceof Error ? error.name : 'error'))
     } finally { clearTimeout(timer) }

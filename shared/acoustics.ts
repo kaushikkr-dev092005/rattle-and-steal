@@ -26,12 +26,21 @@ export const CONFUSABLE: Record<Material, Material[]> = {
 }
 export function massClassOf(mass: number): MassClass { return mass < .4 ? 'light' : mass < .65 ? 'medium' : 'heavy' }
 export const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value))
+// Words a model tends to use for the seven materials and three weights. Anything not listed here is still rejected.
+const MATERIAL_WORDS: Record<string, Material> = {
+  glass: 'glass', crystal: 'glass', porcelain: 'ceramic', ceramic: 'ceramic', clay: 'ceramic', pottery: 'ceramic', metal: 'metal', steel: 'metal', iron: 'metal',
+  brass: 'metal', gold: 'metal', silver: 'metal', copper: 'metal', tin: 'metal', aluminum: 'metal', aluminium: 'metal', wood: 'wood', wooden: 'wood', plastic: 'wood', bamboo: 'wood',
+  stone: 'stone', rock: 'stone', coal: 'stone', marble: 'stone', paper: 'paper', cardboard: 'paper', card: 'paper', plush: 'plush', fabric: 'plush', cloth: 'plush', cotton: 'plush',
+  wool: 'plush', felt: 'plush', foam: 'plush', rubber: 'plush', soft: 'plush', leather: 'plush', fur: 'plush',
+}
+const MASS_WORDS: Record<string, MassClass> = { light: 'light', lightweight: 'light', small: 'light', medium: 'medium', mid: 'medium', moderate: 'medium', heavy: 'heavy', 'very heavy': 'heavy', dense: 'heavy', large: 'heavy' }
+const word = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : ''
 // Coerces untrusted values (for example model output) into a legal description, or returns undefined.
 export function coerceAcoustics(input: unknown): Acoustics | undefined {
   if (!input || typeof input !== 'object') return
   const raw = input as Record<string, unknown>
-  const material = (MATERIALS as readonly unknown[]).includes(raw.material) ? raw.material as Material : undefined
-  const massClass = (MASS_CLASSES as readonly unknown[]).includes(raw.massClass) ? raw.massClass as MassClass : undefined
+  const material = MATERIAL_WORDS[word(raw.material)]
+  const massClass = MASS_WORDS[word(raw.massClass)]
   if (!material || !massClass || typeof raw.hollowness !== 'number' || typeof raw.pieces !== 'number') return
   if (!Number.isFinite(raw.hollowness) || !Number.isFinite(raw.pieces)) return
   return { material, massClass, hollowness: Math.round(clamp(raw.hollowness, 0, 1) * 100) / 100, pieces: Math.round(clamp(raw.pieces, 1, MAX_PIECES)) }

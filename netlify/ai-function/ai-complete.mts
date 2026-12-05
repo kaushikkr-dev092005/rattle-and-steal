@@ -23,7 +23,7 @@ export default async function handler(request: Request) {
   const timeout = Math.min(8000, Math.max(500, Number(body.timeoutMs) || 4000))
   try {
     const reply = await new Anthropic({ maxRetries: 0 }).messages.create(
-      { model: process.env.AI_MODEL || 'claude-haiku-5-5', max_tokens: maxTokens, system: body.system, messages: [{ role: 'user', content: body.user }] },
+      { model: process.env.AI_MODEL || 'claude-haiku-5-5', max_tokens: maxTokens, system: body.system, messages: [{ role: 'user', content: body.user }], thinking: { type: 'disabled' } },
       { timeout, signal: AbortSignal.timeout(timeout) },
     )
     return Response.json({
