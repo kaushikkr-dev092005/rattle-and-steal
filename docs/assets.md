@@ -19,3 +19,7 @@ Use case: 3D stylized render, photoreal miniature game key art. Asset type: wide
 ### Workshop room backdrop
 
 Wide cinematic game environment background, photoreal miniature Christmas workshop, evening, traditional wooden walls, warm brass lamps, fireplace on far left, a snowy frosted mullioned large window centered high at the back, warm bokeh holiday fairy lights and pine wreath to the right, a few softly silhouetted wooden chairs, handmade dark red and bottle-green textiles. Camera looking slightly down, idyllic atmospheric amber glow with cool night highlights, restrained shadows, authentic aged wood and real film lighting. Leave the entire bottom half clear and dark with just floor and shadows for a separate game-engine rendered tabletop to be composited in the foreground. No gifts, no table in foreground, no people, no letters, no text or logos. Wide 16:9 landscape.
+
+## Heist Globe land data
+
+The land mask in `src/scenes/landMask.ts` is derived from Natural Earth 1:50m land polygons (naturalearthdata.com), which are in the public domain, via the `world-atlas` package. It is rasterized once at half-degree resolution and stored as run-length rows (about 13 kB). No map data is fetched at runtime.

@@ -368,3 +368,14 @@ kbd { font: 650 10px 'DM Sans Variable', sans-serif; border: 1px solid #6e491c75
 @media (max-width: 760px) { .menu-footer { bottom: 70px; justify-content: flex-end } .menu-footer > div:first-child { display: none } .menu-screen { padding-bottom: 136px } }
 .table-screen { padding-bottom: var(--badge-room) }
 .lobby, .results { padding-bottom: var(--badge-room) }.table-footer button:last-child { margin-left: 0 } /* keep it clear of the badge in the corner */
+
+/* Heist Globe: a clean white page so the white, black-dotted globe reads like a printed map. */
+.globe-page { background: radial-gradient(ellipse 80% 70% at 50% 42%, #ffffff 0%, #f3f4f6 55%, #e4e7ec 100%); color: #1b2029 }
+.globe-page .globe-head h1 { color: #11151c; letter-spacing: .06em }
+.globe-page .text-button, .globe-page .globe-state, .globe-page .globe-note { color: #4a5262 }
+.globe-page .globe-state.live::before { background: #ff3b1f; box-shadow: 0 0 0 4px rgba(255, 59, 31, .18) }
+.globe-page .globe-list { font-size: 13px; color: #2b3240 }
+.globe-page .globe-list li { padding: 5px 12px; border-radius: 999px; background: rgba(255, 255, 255, .85); border: 1px solid #dfe3ea; width: fit-content; max-width: 100% }
+.globe-page .globe-list li.sample { opacity: .72 }
+.globe-page .globe-list li.real { border-color: #ff9a86; box-shadow: 0 1px 6px rgba(255, 59, 31, .15) }
+.globe-page .globe-stage { height: min(74dvh, 700px) }

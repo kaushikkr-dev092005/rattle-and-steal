@@ -66,6 +66,6 @@ export default function GlobePage() {
         A gift left <strong>{event.from.label}</strong> for <strong>{event.to.label}</strong>{event.id < 0 ? ' (practice heist)' : ''}
       </li>)}
     </ul>
-    <p className="globe-note">Bright arcs are live steals. Dim arcs are practice heists between invented towns while the workshop is quiet. Real places appear only for players who chose to share their country, and only as the country.</p>
+    <p className="globe-note">Red arcs are live steals. Blue arcs are practice heists between invented towns while the workshop is quiet. Real places appear only for players who chose to share their country, and only as the country.</p>
   </main>
 }
